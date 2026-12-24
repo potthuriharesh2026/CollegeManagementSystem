@@ -45,6 +45,11 @@ class AcademicRegulation(TenantScopedModel):
     )
     effective_from_year = models.PositiveSmallIntegerField(default=2026)
     min_attendance_percent = models.DecimalField(max_digits=5, decimal_places=2, default=75.00)
+    min_semester_credits = models.DecimalField(max_digits=5, decimal_places=1, default=0)
+    max_semester_credits = models.DecimalField(max_digits=5, decimal_places=1, default=32)
+    min_cgpa_for_promotion = models.DecimalField(max_digits=4, decimal_places=2, default=0)
+    max_backlogs_for_promotion = models.PositiveSmallIntegerField(default=4)
+    max_faculty_weekly_hours = models.PositiveSmallIntegerField(default=24)
     grading_scale = models.JSONField(default=list)
     is_active = models.BooleanField(default=True, db_index=True)
 
@@ -237,5 +242,77 @@ class CourseRegistration(TenantScopedModel):
             models.UniqueConstraint(
                 fields=["institution", "course_offering", "student_user"],
                 name="uq_acad_reg_inst_offering_student",
+            )
+        ]
+
+
+class AcademicCalendarEvent(TenantScopedModel):
+    """Institutional/semester academic calendar milestones, windows, and holidays."""
+
+    class EventType(models.TextChoices):
+        HOLIDAY = "HOLIDAY", "Holiday"
+        REGISTRATION_WINDOW = "REGISTRATION_WINDOW", "Registration Window"
+        ADD_DROP_DEADLINE = "ADD_DROP_DEADLINE", "Add/Drop Deadline"
+        CLASSES_START = "CLASSES_START", "Classes Start"
+        CLASSES_END = "CLASSES_END", "Classes End"
+        EXAM_WINDOW = "EXAM_WINDOW", "Examination Window"
+        CONVOCATION = "CONVOCATION", "Convocation"
+        OTHER = "OTHER", "Other"
+
+    academic_year = models.ForeignKey(
+        AcademicYear, on_delete=models.CASCADE, related_name="calendar_events"
+    )
+    semester = models.ForeignKey(
+        Semester, on_delete=models.SET_NULL, null=True, blank=True, related_name="calendar_events"
+    )
+    title = models.CharField(max_length=255)
+    event_type = models.CharField(
+        max_length=24, choices=EventType.choices, default=EventType.OTHER, db_index=True
+    )
+    start_date = models.DateField(db_index=True)
+    end_date = models.DateField()
+    is_working_day = models.BooleanField(default=True)
+    description = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "academic_calendar_event"
+        ordering = ["start_date", "title"]
+        indexes = [
+            models.Index(
+                fields=["institution", "academic_year", "start_date"],
+                name="idx_acad_cal_yr_start",
+            ),
+        ]
+
+
+class StudentProgression(TenantScopedModel):
+    """Recorded semester-to-semester academic progression decision per student."""
+
+    class Outcome(models.TextChoices):
+        PROMOTED = "PROMOTED", "Promoted"
+        PROBATION = "PROBATION", "Probation"
+        DETAINED = "DETAINED", "Detained"
+
+    student_user_id = models.UUIDField(db_index=True)
+    programme = models.ForeignKey(Programme, on_delete=models.PROTECT, related_name="+")
+    academic_year = models.ForeignKey(AcademicYear, on_delete=models.CASCADE, related_name="+")
+    from_semester = models.PositiveSmallIntegerField()
+    to_semester = models.PositiveSmallIntegerField()
+    cgpa_snapshot = models.DecimalField(max_digits=4, decimal_places=2, default=0)
+    backlog_count = models.PositiveSmallIntegerField(default=0)
+    outcome = models.CharField(
+        max_length=16, choices=Outcome.choices, default=Outcome.PROMOTED, db_index=True
+    )
+    remarks = models.TextField(blank=True, default="")
+    evaluated_by_id = models.UUIDField(null=True, blank=True)
+    evaluated_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "academic_student_progression"
+        ordering = ["-evaluated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "student_user_id", "academic_year", "from_semester"],
+                name="uq_acad_prog_stu_yr_sem",
             )
         ]

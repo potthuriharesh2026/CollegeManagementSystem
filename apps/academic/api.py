@@ -13,12 +13,16 @@ from apps.academic.schemas import (
     AcademicYearCreateIn,
     AcademicYearOut,
     AcademicYearUpdateIn,
+    CalendarEventCreateIn,
+    CalendarEventOut,
+    CalendarEventUpdateIn,
     CourseCreateIn,
     CourseOut,
     CoursePageOut,
     CourseUpdateIn,
     CurriculumAddIn,
     CurriculumCourseOut,
+    FacultyWorkloadOut,
     OfferingCreateIn,
     OfferingOut,
     OfferingUpdateIn,
@@ -27,6 +31,8 @@ from apps.academic.schemas import (
     ProgrammeCreateIn,
     ProgrammeOut,
     ProgrammeUpdateIn,
+    ProgressionEvaluateIn,
+    ProgressionOut,
     RegistrationCreateIn,
     RegistrationOut,
     RegistrationSummaryOut,
@@ -259,6 +265,17 @@ async def list_prerequisites(
     )
 
 
+@academic_router.delete("/prerequisites/{prerequisite_id}", guards=[AllowAny()])
+async def delete_prerequisite(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
+    prerequisite_id: UUID,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> dict[str, str]:
+    return await sync_to_async(services.delete_prerequisite)(
+        actor, prerequisite_id, institution_id=institution_id
+    )
+
+
 @academic_router.post("/curriculum", status_code=201, guards=[AllowAny()])
 async def add_curriculum_course(
     actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
@@ -398,4 +415,100 @@ async def drop_registration(
 ) -> RegistrationOut:
     return await sync_to_async(services.drop_course_registration)(
         actor, registration_id, institution_id=institution_id
+    )
+
+
+@academic_router.post("/calendar", status_code=201, guards=[AllowAny()])
+async def create_calendar_event(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
+    payload: CalendarEventCreateIn,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> CalendarEventOut:
+    return await sync_to_async(services.create_calendar_event)(
+        actor, payload, institution_id=institution_id
+    )
+
+
+@academic_router.get("/calendar", guards=[AllowAny()])
+async def list_calendar_events(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.view"))],
+    institution_id: Annotated[UUID | None, Query()] = None,
+    academic_year_id: Annotated[UUID | None, Query()] = None,
+    semester_id: Annotated[UUID | None, Query()] = None,
+    event_type: Annotated[str | None, Query()] = None,
+) -> list[CalendarEventOut]:
+    return await sync_to_async(services.list_calendar_events)(
+        actor,
+        institution_id=institution_id,
+        academic_year_id=academic_year_id,
+        semester_id=semester_id,
+        event_type=event_type,
+    )
+
+
+@academic_router.patch("/calendar/{event_id}", guards=[AllowAny()])
+async def update_calendar_event(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
+    event_id: UUID,
+    payload: CalendarEventUpdateIn,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> CalendarEventOut:
+    return await sync_to_async(services.update_calendar_event)(
+        actor, event_id, payload, institution_id=institution_id
+    )
+
+
+@academic_router.delete("/calendar/{event_id}", guards=[AllowAny()])
+async def delete_calendar_event(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
+    event_id: UUID,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> dict[str, str]:
+    return await sync_to_async(services.delete_calendar_event)(
+        actor, event_id, institution_id=institution_id
+    )
+
+
+@academic_router.get("/faculty-workload", guards=[AllowAny()])
+async def get_faculty_workload(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.view"))],
+    semester_id: Annotated[UUID, Query()],
+    faculty_user_id: Annotated[UUID | None, Query()] = None,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> list[FacultyWorkloadOut]:
+    return await sync_to_async(services.get_faculty_workload)(
+        actor,
+        semester_id=semester_id,
+        faculty_user_id=faculty_user_id,
+        institution_id=institution_id,
+    )
+
+
+@academic_router.post("/progressions/evaluate", status_code=201, guards=[AllowAny()])
+async def evaluate_progressions(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.manage"))],
+    payload: ProgressionEvaluateIn,
+    institution_id: Annotated[UUID | None, Query()] = None,
+) -> list[ProgressionOut]:
+    return await sync_to_async(services.evaluate_student_progression)(
+        actor, payload, institution_id=institution_id
+    )
+
+
+@academic_router.get("/progressions", guards=[AllowAny()])
+async def list_progressions(
+    actor: Annotated[AuthActor, Depends(require_permission("academic.view"))],
+    institution_id: Annotated[UUID | None, Query()] = None,
+    programme_id: Annotated[UUID | None, Query()] = None,
+    academic_year_id: Annotated[UUID | None, Query()] = None,
+    student_user_id: Annotated[UUID | None, Query()] = None,
+    outcome: Annotated[str | None, Query()] = None,
+) -> list[ProgressionOut]:
+    return await sync_to_async(services.list_progressions)(
+        actor,
+        institution_id=institution_id,
+        programme_id=programme_id,
+        academic_year_id=academic_year_id,
+        student_user_id=student_user_id,
+        outcome=outcome,
     )

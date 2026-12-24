@@ -10,7 +10,7 @@ from uuid import UUID
 from django.db import IntegrityError
 from django.utils import timezone
 
-from apps.academic.services import DEFAULT_GRADING_SCALE
+from apps.academic.services import get_student_grading_scale, resolve_grade_for_scale
 from apps.core.errors import ConflictError, NotFoundError, ValidationDomainError
 from apps.core.outbox import enqueue_outbox_event
 from apps.core.pagination import build_page_meta
@@ -52,20 +52,18 @@ from apps.system.audit import record_audit
 from apps.system.auth import AuthActor, assert_self_or_manage, resolve_target_institution
 
 
-def _resolve_grade(total_marks: Decimal) -> tuple[str, Decimal, bool]:
-    marks_val = float(total_marks)
-    sorted_scale = sorted(
-        DEFAULT_GRADING_SCALE, key=lambda b: float(str(b["min_marks"])), reverse=True
+def _resolve_grade(
+    total_marks: Decimal,
+    *,
+    institution_id: UUID | None = None,
+    student_user_id: UUID | None = None,
+) -> tuple[str, Decimal, bool]:
+    scale = (
+        get_student_grading_scale(institution_id, student_user_id)
+        if institution_id is not None and student_user_id is not None
+        else None
     )
-    for band in sorted_scale:
-        min_marks = float(str(band["min_marks"]))
-        if marks_val >= min_marks:
-            return (
-                str(band["grade"]),
-                Decimal(str(band["grade_point"])),
-                bool(band["pass"]),
-            )
-    return "F", Decimal("0.00"), False
+    return resolve_grade_for_scale(total_marks, scale)
 
 
 def _session_out(sess: ExamSession) -> ExamSessionOut:
@@ -524,9 +522,11 @@ def enter_marks(
     total = Decimal(str(payload.internal_marks)) + Decimal(str(payload.external_marks))
     if total < 0 or total > 100:
         raise ValidationDomainError("Total marks must be between 0 and 100")
-    grade, gp, passed = _resolve_grade(total)
 
     with tenant_atomic(inst_id):
+        grade, gp, passed = _resolve_grade(
+            total, institution_id=inst_id, student_user_id=payload.student_user_id
+        )
         existing = ExamMarksEntry.objects.filter(
             institution_id=inst_id,
             exam_session_id=payload.exam_session_id,
@@ -597,7 +597,9 @@ def moderate_marks(
                 raise ConflictError("Cannot moderate locked marks")
             new_ext = min(Decimal("100") - entry.internal_marks, entry.external_marks + grace)
             new_total = min(Decimal("100"), entry.internal_marks + new_ext)
-            grade, gp, passed = _resolve_grade(new_total)
+            grade, gp, passed = _resolve_grade(
+                new_total, institution_id=inst_id, student_user_id=entry.student_user_id
+            )
             entry.external_marks = new_ext
             entry.total_marks = new_total
             entry.grade = grade
@@ -798,7 +800,9 @@ def resolve_revaluation_request(
             new_total = entry.internal_marks + new_ext
             if new_total < 0 or new_total > 100:
                 raise ValidationDomainError("Revised total marks must be between 0 and 100")
-            grade, gp, passed = _resolve_grade(new_total)
+            grade, gp, passed = _resolve_grade(
+                new_total, institution_id=inst_id, student_user_id=rev.student_user_id
+            )
             entry.external_marks = new_ext
             entry.total_marks = new_total
             entry.grade = grade
