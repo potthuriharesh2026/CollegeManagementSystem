@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 
@@ -10,6 +12,68 @@ load_dotenv(BASE_DIR / ".env")
 def _env_list(name: str, default: str = "") -> list[str]:
     raw = os.environ.get(name, default)
     return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _build_database_config() -> dict[str, Any]:
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    options: dict[str, Any] = {}
+
+    if database_url:
+        parsed = urlparse(database_url)
+        query = parse_qs(parsed.query)
+        host = parsed.hostname or "localhost"
+        port = str(parsed.port or "5432")
+        name = unquote(parsed.path.lstrip("/")) or "postgres"
+        user = unquote(parsed.username or "")
+        password = unquote(parsed.password or "")
+
+        sslmode = (
+            query.get("sslmode", [None])[0]
+            or os.environ.get("POSTGRES_SSLMODE", "").strip()
+            or None
+        )
+    else:
+        host = os.environ.get("POSTGRES_HOST", "localhost")
+        port = os.environ.get("POSTGRES_PORT", "5432")
+        name = os.environ.get("POSTGRES_DB", "cmbackend")
+        user = os.environ.get("POSTGRES_USER", "cm_app")
+        password = os.environ.get("POSTGRES_PASSWORD", "cm_app_password")
+        sslmode = os.environ.get("POSTGRES_SSLMODE", "").strip() or None
+
+    is_supabase = host.endswith(".supabase.com") or host.endswith(".supabase.co")
+    is_transaction_pooler = port == "6543" or (is_supabase and "pooler." in host and port == "6543")
+
+    if not sslmode and is_supabase:
+        sslmode = "require"
+    if sslmode:
+        options["sslmode"] = sslmode
+
+    disable_server_side_cursors = _env_bool(
+        "DB_DISABLE_SERVER_SIDE_CURSORS", default=is_transaction_pooler
+    )
+    default_conn_max_age = "0" if is_transaction_pooler else "60"
+    conn_max_age = int(os.environ.get("DB_CONN_MAX_AGE", default_conn_max_age))
+
+    config: dict[str, Any] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": name,
+        "USER": user,
+        "PASSWORD": password,
+        "HOST": host,
+        "PORT": port,
+        "CONN_MAX_AGE": conn_max_age,
+        "DISABLE_SERVER_SIDE_CURSORS": disable_server_side_cursors,
+    }
+    if options:
+        config["OPTIONS"] = options
+    return config
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
@@ -71,15 +135,7 @@ TEMPLATES = [
 ]
 
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.environ.get("POSTGRES_DB", "cmbackend"),
-        "USER": os.environ.get("POSTGRES_USER", "cm_app"),
-        "PASSWORD": os.environ.get("POSTGRES_PASSWORD", "cm_app_password"),
-        "HOST": os.environ.get("POSTGRES_HOST", "localhost"),
-        "PORT": os.environ.get("POSTGRES_PORT", "5432"),
-        "CONN_MAX_AGE": int(os.environ.get("DB_CONN_MAX_AGE", "60")),
-    }
+    "default": _build_database_config(),
 }
 
 AUTH_PASSWORD_VALIDATORS = [

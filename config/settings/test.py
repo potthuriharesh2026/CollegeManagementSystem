@@ -21,7 +21,14 @@ MALWARE_SCANNER_BACKEND = "stub"
 STORAGE_BACKEND = "memory"
 
 # Tests run against PostgreSQL so migrations, constraints, and RLS policies are verified natively.
-DATABASES["default"]["USER"] = os.environ.get("POSTGRES_TEST_USER", "postgres")  # noqa: F405
-DATABASES["default"]["PASSWORD"] = os.environ.get("POSTGRES_TEST_PASSWORD", "postgres_password")  # noqa: F405
-DATABASES["default"]["HOST"] = os.environ.get("POSTGRES_HOST", "localhost")  # noqa: F405
-DATABASES["default"]["PORT"] = os.environ.get("POSTGRES_PORT", "5432")  # noqa: F405
+DATABASES["default"].update(  # noqa: F405
+    {
+        "NAME": os.environ.get("POSTGRES_TEST_DB", os.environ.get("POSTGRES_DB", "cmbackend")),
+        "USER": os.environ.get("POSTGRES_TEST_USER", "postgres"),
+        "PASSWORD": os.environ.get("POSTGRES_TEST_PASSWORD", "postgres_password"),
+        "HOST": os.environ.get("POSTGRES_TEST_HOST", os.environ.get("POSTGRES_HOST", "localhost")),
+        "PORT": os.environ.get("POSTGRES_TEST_PORT", os.environ.get("POSTGRES_PORT", "5432")),
+        "OPTIONS": {},
+        "DISABLE_SERVER_SIDE_CURSORS": False,
+    }
+)
