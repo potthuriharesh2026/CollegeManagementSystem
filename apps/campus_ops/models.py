@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from django.db import models
+
+from apps.core.models import TenantScopedModel
+
+
+class Facility(TenantScopedModel):
+    """Campus building, auditorium, lab, or sports facility."""
+
+    campus_id = models.UUIDField(null=True, blank=True)
+    code = models.CharField(max_length=32)
+    name = models.CharField(max_length=128)
+    facility_type = models.CharField(max_length=32, default="AUDITORIUM")
+    capacity = models.PositiveIntegerField(default=50)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "ops_facility"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "code"], name="uq_ops_fac_inst_code")
+        ]
+
+
+class FacilityBooking(TenantScopedModel):
+    """Time-bound booking for a campus facility."""
+
+    class Status(models.TextChoices):
+        CONFIRMED = "CONFIRMED", "Confirmed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    facility = models.ForeignKey(Facility, on_delete=models.CASCADE, related_name="bookings")
+    booked_by_user_id = models.UUIDField(null=True, blank=True)
+    purpose = models.CharField(max_length=255)
+    start_at = models.DateTimeField()
+    end_at = models.DateTimeField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.CONFIRMED)
+
+    class Meta:
+        db_table = "ops_facility_booking"
+
+
+class MaintenanceTicket(TenantScopedModel):
+    """Infrastructure/lab maintenance work order."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        IN_PROGRESS = "IN_PROGRESS", "In Progress"
+        RESOLVED = "RESOLVED", "Resolved"
+
+    facility = models.ForeignKey(
+        Facility, on_delete=models.SET_NULL, null=True, blank=True, related_name="tickets"
+    )
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    priority = models.CharField(max_length=16, default="MEDIUM")
+    reported_by_id = models.UUIDField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "ops_maintenance_ticket"
+
+
+class VisitorLog(TenantScopedModel):
+    """Campus gate security visitor entry/exit log."""
+
+    campus_id = models.UUIDField(null=True, blank=True)
+    visitor_name = models.CharField(max_length=255)
+    phone = models.CharField(max_length=32, blank=True, default="")
+    purpose = models.CharField(max_length=255)
+    host_name = models.CharField(max_length=128, blank=True, default="")
+    checked_in_at = models.DateTimeField(auto_now_add=True)
+    checked_out_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "ops_visitor_log"
+
+
+class LibraryBook(TenantScopedModel):
+    """Library catalog book stock."""
+
+    isbn = models.CharField(max_length=32)
+    title = models.CharField(max_length=255)
+    author = models.CharField(max_length=255, blank=True, default="")
+    total_copies = models.PositiveIntegerField(default=1)
+    available_copies = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        db_table = "ops_library_book"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "isbn"], name="uq_ops_book_inst_isbn")
+        ]
+
+
+class LibraryLoan(TenantScopedModel):
+    """Book circulation loan record."""
+
+    class Status(models.TextChoices):
+        ISSUED = "ISSUED", "Issued"
+        RETURNED = "RETURNED", "Returned"
+
+    book = models.ForeignKey(LibraryBook, on_delete=models.PROTECT, related_name="loans")
+    borrower_user_id = models.UUIDField(db_index=True)
+    issued_at = models.DateTimeField(auto_now_add=True)
+    due_date = models.DateField()
+    returned_at = models.DateTimeField(null=True, blank=True)
+    fine_amount = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ISSUED)
+
+    class Meta:
+        db_table = "ops_library_loan"
+
+
+class HostelRoom(TenantScopedModel):
+    """Hostel room inventory and occupancy."""
+
+    hostel_name = models.CharField(max_length=128)
+    room_number = models.CharField(max_length=32)
+    capacity = models.PositiveSmallIntegerField(default=2)
+    occupied_count = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        db_table = "ops_hostel_room"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "hostel_name", "room_number"],
+                name="uq_ops_hostel_inst_name_room",
+            )
+        ]
+
+
+class HostelAllocation(TenantScopedModel):
+    """Student hostel room allocation."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "Active"
+        VACATED = "VACATED", "Vacated"
+
+    room = models.ForeignKey(HostelRoom, on_delete=models.PROTECT, related_name="allocations")
+    student_user_id = models.UUIDField(db_index=True)
+    allocated_at = models.DateTimeField(auto_now_add=True)
+    vacated_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+
+    class Meta:
+        db_table = "ops_hostel_allocation"
+
+
+class TransportRoute(TenantScopedModel):
+    """College bus/shuttle transport route."""
+
+    route_code = models.CharField(max_length=32)
+    name = models.CharField(max_length=128)
+    vehicle_number = models.CharField(max_length=32, blank=True, default="")
+    capacity = models.PositiveSmallIntegerField(default=40)
+    occupied_seats = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        db_table = "ops_transport_route"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "route_code"], name="uq_ops_route_inst_code"
+            )
+        ]
+
+
+class TransportPass(TenantScopedModel):
+    """Student/staff transport pass."""
+
+    route = models.ForeignKey(TransportRoute, on_delete=models.PROTECT, related_name="passes")
+    student_user_id = models.UUIDField(db_index=True)
+    valid_until = models.DateField()
+    status = models.CharField(max_length=16, default="ACTIVE")
+
+    class Meta:
+        db_table = "ops_transport_pass"
+
+
+class InventoryItem(TenantScopedModel):
+    """Lab equipment and general campus inventory item."""
+
+    sku = models.CharField(max_length=64)
+    name = models.CharField(max_length=255)
+    lab_name = models.CharField(max_length=128, blank=True, default="")
+    quantity_on_hand = models.IntegerField(default=0)
+    reorder_level = models.IntegerField(default=5)
+
+    class Meta:
+        db_table = "ops_inventory_item"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "sku"], name="uq_ops_inv_inst_sku")
+        ]

@@ -1,0 +1,62 @@
+[project]
+name = "cmbackend"
+version = "0.1.0"
+description = "End-to-end College Management System Administration Backend built with Django and django-bolt"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.35,<2.0",
+    "celery[redis]>=5.4,<6.0",
+    "django>=5.2,<5.3",
+    "django-bolt==0.14.0",
+    "msgspec>=0.19,<1.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "pyotp>=2.9,<3.0",
+    "python-dotenv>=1.0,<2.0",
+    "redis>=5.2,<7.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28,<1.0",
+    "pytest>=8.3,<10.0",
+    "pytest-cov>=6.0,<8.0",
+    "pytest-django>=4.9,<5.0",
+    "ruff>=0.8,<1.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+python_files = ["test_*.py", "*_test.py"]
+testpaths = ["apps", "tests"]
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["apps"]
+omit = [
+    "*/migrations/*",
+    "*/tests/*",
+    "*/__init__.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "DJ", "RUF"]
+ignore = [
+    "S101",  # assert allowed in tests (per-file override also configured)
+    "S104",  # binding to 0.0.0.0 in container config
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/models.py" = ["RUF012"]
+"**/models/*.py" = ["RUF012"]
+"**/tests/**/*.py" = ["S101", "S105", "S106"]
+"tests/**/*.py" = ["S101", "S105", "S106"]

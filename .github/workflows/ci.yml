@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cmbackend
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cmbackend"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "0.14.0"
+
+      - name: Set up Python & install dependencies
+        run: uv sync --frozen
+
+      - name: Ruff lint & format check
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Check migrations
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          POSTGRES_HOST: localhost
+          POSTGRES_TEST_USER: postgres
+          POSTGRES_TEST_PASSWORD: postgres_password
+          POSTGRES_DB: cmbackend
+        run: uv run python manage.py makemigrations --check --dry-run
+
+      - name: Run pytest with coverage
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          POSTGRES_HOST: localhost
+          POSTGRES_TEST_USER: postgres
+          POSTGRES_TEST_PASSWORD: postgres_password
+          POSTGRES_DB: cmbackend
+          REDIS_URL: redis://localhost:6379/0
+        run: uv run pytest --cov=apps --cov-fail-under=85
