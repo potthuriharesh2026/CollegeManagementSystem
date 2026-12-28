@@ -339,6 +339,8 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
         qs = qs.filter(course_offering_id__in=offering_ids)
     ext = get_portal_ext(ctx.institution)
     sub_files_map = dict(ext.get("assignment_versions") or {})
+    sub_evals_map = dict(ext.get("submission_evals") or {})
+    asn_meta_map = dict(ext.get("assignment_meta") or {})
 
     now = timezone.now()
     items: list[dict[str, Any]] = []
@@ -355,11 +357,23 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
         sub = AssignmentSubmission.objects.filter(
             institution_id=ctx.inst_id, assignment=asn, student_user_id=uid
         ).first()
+        ev_meta = dict(sub_evals_map.get(str(sub.id)) or {}) if sub else {}
+        is_pub = bool(ev_meta.get("published", sub.marks_awarded is not None)) if sub else False
+        ev_status = (
+            (
+                ev_meta.get("status")
+                or ("Evaluated" if (sub and sub.marks_awarded is not None) else "Submitted")
+            )
+            if sub
+            else None
+        )
         days_rem = (asn.due_at.date() - now.date()).days
         versions = list(sub_files_map.get(f"{asn.id}:{uid}") or [])
         if sub:
             submitted_cnt += 1
-            if sub.marks_awarded is not None:
+            if ev_status == "Resubmission Required":
+                disp = "Resubmission Required"
+            elif sub.marks_awarded is not None and is_pub:
                 evaluated_cnt += 1
                 disp = "Evaluated"
             else:
@@ -376,7 +390,7 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
         bucket["total"] += 1
         if sub:
             bucket["submitted"] += 1
-            if sub.marks_awarded is not None and asn.max_marks > 0:
+            if sub.marks_awarded is not None and is_pub and asn.max_marks > 0:
                 bucket["scores"].append(float(sub.marks_awarded / asn.max_marks * 100))
 
         sub_obj = None
@@ -385,16 +399,26 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
                 "id": str(sub.id),
                 "version": max(1, len(versions)),
                 "is_late": sub.submitted_at > asn.due_at,
-                "evaluation_status": "Published" if sub.marks_awarded is not None else "Pending",
-                "status": "Evaluated" if sub.marks_awarded is not None else "Submitted",
+                "evaluation_status": (
+                    "Published" if (sub.marks_awarded is not None and is_pub) else "Pending"
+                ),
+                "status": ev_status
+                if is_pub or ev_status == "Resubmission Required"
+                else "Submitted",
                 "submitted_at": sub.submitted_at.isoformat(),
-                "published": sub.marks_awarded is not None,
-                "marks": float(sub.marks_awarded) if sub.marks_awarded is not None else None,
-                "grade": "A" if sub.marks_awarded is not None else None,
-                "feedback": sub.feedback,
+                "published": is_pub,
+                "marks": float(sub.marks_awarded)
+                if (sub.marks_awarded is not None and is_pub)
+                else None,
+                "grade": ev_meta.get("grade")
+                or ("A" if (sub.marks_awarded is not None and is_pub) else None),
+                "feedback": sub.feedback
+                if (is_pub or ev_status == "Resubmission Required")
+                else "",
                 "answer_text": sub.submission_text,
                 "rubric_scores": [],
             }
+        asn_meta = dict(asn_meta_map.get(str(asn.id)) or {})
         items.append(
             {
                 "id": str(asn.id),
@@ -403,7 +427,7 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
                 "subject_name": course.title,
                 "semester": off.semester.term_number,
                 "faculty_name": (off.faculty_user.full_name if off.faculty_user else "Faculty"),
-                "assignment_type": "Written / Code",
+                "assignment_type": asn_meta.get("assignment_type", "Written / Code"),
                 "submission_mode": "Online",
                 "assigned_date": iso_date(asn.created_at),
                 "due_date": iso_date(asn.due_at),
@@ -412,8 +436,8 @@ def _build_assignments_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
                 "max_marks": float(asn.max_marks),
                 "display_status": disp,
                 "can_submit": True,
-                "allow_resubmission": True,
-                "allow_late": True,
+                "allow_resubmission": bool(asn_meta.get("allow_resubmission", True)),
+                "allow_late": bool(asn_meta.get("allow_late", True)),
                 "allow_zip": True,
                 "allowed_formats": ["pdf", "docx", "zip", "txt"],
                 "max_file_mb": 10,
@@ -1417,15 +1441,24 @@ async def student_exam_revaluation(
     def _run() -> dict[str, Any]:
         ctx = _student_ctx(actor)
         uid = _student_target_user_id(ctx)
+        subj_code = str(payload.get("subject_code") or "").strip()
         with tenant_atomic(ctx.inst_id):
-            entry = ExamMarksEntry.objects.filter(
+            qs = ExamMarksEntry.objects.select_related("exam_session").filter(
                 institution_id=ctx.inst_id, student_user_id=uid
-            ).first()
+            )
+            if subj_code:
+                off = CourseOffering.objects.filter(
+                    institution_id=ctx.inst_id, course__code=subj_code
+                ).first()
+                entry = (qs.filter(course_id=off.course_id).first() if off else None) or qs.first()
+            else:
+                entry = qs.first()
             if entry is not None:
                 RevaluationRequest.objects.get_or_create(
                     institution_id=ctx.inst_id,
                     marks_entry=entry,
                     defaults={
+                        "exam_session": entry.exam_session,
                         "student_user_id": uid,
                         "reason": str(payload.get("reason") or "Requested via student portal"),
                     },
@@ -1467,6 +1500,7 @@ async def student_exam_requests(
         with tenant_atomic(ctx.inst_id):
             GrievanceTicket.objects.create(
                 institution_id=ctx.inst_id,
+                ticket_number=f"EXM-{uuid.uuid4().hex[:8].upper()}",
                 submitted_by_user_id=uid,
                 category=str(payload.get("category") or "Examination"),
                 subject=str(payload.get("subject_code") or "Exam Request"),
@@ -2507,6 +2541,11 @@ async def student_library(actor: Annotated[AuthActor, Depends(resolve_actor)]) -
                     "blockers": blockers,
                     "cleared_by": "Chief Librarian" if not blockers else "",
                     "eligible_to_request": len(blockers) == 0,
+                    "requests": [
+                        nd
+                        for nd in (ext.get("library_no_dues") or [])
+                        if nd.get("student_user_id") == str(uid)
+                    ],
                 },
                 "notifications": [],
             }
@@ -2641,7 +2680,28 @@ async def student_library_no_dues(
     actor: Annotated[AuthActor, Depends(resolve_actor)],
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    return {"ok": True, "message": "Library no-dues clearance request logged."}
+    def _run() -> dict[str, Any]:
+        ctx = _student_ctx(actor)
+        uid = _student_target_user_id(ctx)
+
+        def _mut(ext: dict[str, Any]) -> None:
+            items = list(ext.get("library_no_dues") or [])
+            items.insert(
+                0,
+                {
+                    "id": f"NDREQ-{len(items) + 1}",
+                    "student_user_id": str(uid),
+                    "reason": str(payload.get("reason") or "Clearance request"),
+                    "status": "Requested",
+                    "requested_at": timezone.now().isoformat(),
+                },
+            )
+            ext["library_no_dues"] = items
+
+        update_portal_ext(ctx.inst_id, _mut)
+        return {"ok": True, "message": "Library no-dues clearance request logged."}
+
+    return await sync_to_async(_run)()
 
 
 @student_router.get("/certificates", guards=[AllowAny()])
@@ -2765,6 +2825,7 @@ async def student_requests_create(
         with tenant_atomic(ctx.inst_id):
             GrievanceTicket.objects.create(
                 institution_id=ctx.inst_id,
+                ticket_number=f"REQ-{uuid.uuid4().hex[:8].upper()}",
                 submitted_by_user_id=uid,
                 category=str(payload.get("category") or "General"),
                 subject=str(payload.get("category") or "Student Request"),

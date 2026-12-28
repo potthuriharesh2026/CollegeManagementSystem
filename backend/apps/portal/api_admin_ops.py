@@ -151,7 +151,7 @@ async def accountant_dashboard(
                         "id": str(p.id),
                         "employee_id": p.employee.employee_code,
                         "month": f"{p.payroll_run.year}-{p.payroll_run.month:02d}",
-                        "gross": float(p.gross_pay),
+                        "gross": float(p.basic_pay + p.allowances),
                         "status": "Paid"
                         if p.payroll_run.status == PayrollRun.Status.PAID
                         else "Processed",

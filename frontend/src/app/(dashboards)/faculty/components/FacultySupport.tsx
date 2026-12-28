@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -13,6 +13,7 @@ import {
   Send,
   ShieldAlert,
 } from "lucide-react";
+import { boltFetch } from "@/services/apiClient";
 import { KpiCard, Modal, SectionCard, StatusBadge } from "@/components/ui/Primitives";
 import {
   asArray,
@@ -21,31 +22,80 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "./FacultyShared";
 
 /* ─── 14. Examination Duties ────────────────────────────────────────────── */
-export function FacultyExamDutiesView({ data }: { data: FacultyRecord }) {
+export function FacultyExamDutiesView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const duties = asArray(data.invigilation_duties);
   const exams = asArray(data.exams);
   const [acked, setAcked] = useState<string[]>([]);
   const [conflictTarget, setConflictTarget] = useState<FacultyRecord | null>(null);
   const [conflictReason, setConflictReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  async function handleAcknowledge(id: string) {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/exam-duties/${encodeURIComponent(id)}/acknowledge`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to acknowledge exam duty."));
+      } else {
+        setAcked((p) => [...p, id]);
+        setNotice(`Duty ${id} acknowledged.`);
+        onUpdated(`Exam duty ${id} acknowledged.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConflict(e: React.FormEvent) {
+    e.preventDefault();
+    if (!conflictTarget || !conflictReason.trim()) return;
+    const id = str(conflictTarget.id);
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/exam-duties/${encodeURIComponent(id)}/conflict`, {
+        method: "POST",
+        body: JSON.stringify({ reason: conflictReason.trim() }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to report conflict."));
+      } else {
+        setConflictTarget(null);
+        setNotice("Conflict reported to Examination Controller.");
+        onUpdated("Exam duty conflict submitted.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Examination Duties"
         subtitle="Official invigilation schedules & examination assignments issued by Examination Controller"
-        badge="API Pending (Ack/Conflict)"
       />
-      <PendingApiBanner
-        endpoints={["POST /api/faculty/exam-duties/{id}/acknowledge", "POST /api/faculty/exam-duties/{id}/conflict"]}
-        note="Assignments are read-only from GET /api/faculty/dashboard; faculty cannot modify institutional exam schedules."
-      />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <SectionCard title={`Assigned Invigilation Duties (${duties.length})`} subtitle="Acknowledge assigned duties or report scheduling conflicts">
         {duties.length === 0 ? (
@@ -67,7 +117,7 @@ export function FacultyExamDutiesView({ data }: { data: FacultyRecord }) {
                       <td><StatusBadge value={isAck ? "Acknowledged" : str(d.status, "Assigned")} /></td>
                       <td className="row" style={{ gap: 6 }}>
                         {!isAck && (
-                          <button type="button" className="btn btn-sm btn-primary" onClick={() => { setAcked((p) => [...p, id]); setNotice(`Duty ${id} acknowledged in-session preview only.`); }}>
+                          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => handleAcknowledge(id)}>
                             Acknowledge
                           </button>
                         )}
@@ -106,24 +156,15 @@ export function FacultyExamDutiesView({ data }: { data: FacultyRecord }) {
         )}
       </SectionCard>
 
-      <Modal open={Boolean(conflictTarget)} title="Report Duty Conflict (Preview)" onClose={() => setConflictTarget(null)}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!conflictReason.trim()) return;
-            setConflictTarget(null);
-            setNotice("Conflict request validated for preview only — NOT submitted to Examination Controller.");
-          }}
-          className="stack"
-          style={{ gap: 12 }}
-        >
+      <Modal open={Boolean(conflictTarget)} title="Report Duty Conflict" onClose={() => setConflictTarget(null)}>
+        <form onSubmit={handleConflict} className="stack" style={{ gap: 12 }}>
           <div className="field">
             <label htmlFor="conf-reason">Reason for Conflict / Replacement Request</label>
             <textarea id="conf-reason" rows={3} value={conflictReason} onChange={(e) => setConflictReason(e.target.value)} required placeholder="Describe timetable clash, medical leave, or official duty conflict..." />
           </div>
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setConflictTarget(null)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Validate Preview</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Submitting..." : "Submit Conflict"}</button>
           </div>
         </form>
       </Modal>
@@ -132,27 +173,84 @@ export function FacultyExamDutiesView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 15. Student Mentoring ─────────────────────────────────────────────── */
-export function FacultyMentoringView({ data }: { data: FacultyRecord }) {
+export function FacultyMentoringView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const students = asArray(data.students);
   const attendance = asArray(data.attendance);
-  const [notes, setNotes] = useState<{ student: string; date: string; category: string; note: string; followUp: string }[]>([]);
+  const [notes, setNotes] = useState<{ id?: string; student: string; date: string; category: string; note: string; followUp: string }[]>([]);
   const [target, setTarget] = useState<FacultyRecord | null>(null);
   const [mDate, setMDate] = useState("2027-01-06");
   const [mCat, setMCat] = useState("Academic Progress");
   const [mNote, setMNote] = useState("");
   const [mFollow, setMFollow] = useState("2027-01-20");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    boltFetch<FacultyRecord>("/api/faculty/mentoring")
+      .then((res) => {
+        if (cancelled || !res || res.ok === false || !Array.isArray(res.notes)) return;
+        setNotes(res.notes as { id?: string; student: string; date: string; category: string; note: string; followUp: string }[]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSaveNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!target || !mNote.trim()) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/mentoring/notes", {
+        method: "POST",
+        body: JSON.stringify({
+          student_id: str(target.id),
+          date: mDate,
+          category: mCat,
+          note: mNote.trim(),
+          follow_up: mFollow,
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to save mentoring note."));
+      } else {
+        const saved = (res.note || {
+          student: str(target.name),
+          date: mDate,
+          category: mCat,
+          note: mNote.trim(),
+          followUp: mFollow,
+        }) as { id?: string; student: string; date: string; category: string; note: string; followUp: string };
+        setNotes((p) => [saved, ...p]);
+        setTarget(null);
+        setNotice("Confidential mentoring note saved.");
+        onUpdated("Confidential mentoring note saved.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Student Mentoring"
         subtitle="Mentee follow-ups, academic concerns, and confidential mentoring notes"
-        badge="API Pending"
         action={<span className="pill info" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Lock size={11} /> Restricted Visibility</span>}
       />
-      <PendingApiBanner endpoints={["GET /api/faculty/mentoring", "POST /api/faculty/mentoring/notes"]} />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <SectionCard title={`Assigned Mentees (${students.length})`} subtitle="Students with attendance below 75% are highlighted for proactive follow-up">
         <div className="table-wrap">
@@ -184,10 +282,10 @@ export function FacultyMentoringView({ data }: { data: FacultyRecord }) {
       </SectionCard>
 
       {notes.length > 0 && (
-        <SectionCard title="Confidential Mentoring Log (In-Session Preview)" subtitle="Not yet persisted to backend">
+        <SectionCard title={`Confidential Mentoring Log (${notes.length})`} subtitle="Persisted confidential faculty mentor records">
           <div className="stack" style={{ gap: 8 }}>
             {notes.map((n, i) => (
-              <div key={i} className="list-item" style={{ alignItems: "flex-start" }}>
+              <div key={n.id || i} className="list-item" style={{ alignItems: "flex-start" }}>
                 <div>
                   <strong>{n.student}</strong> · <span className="pill info">{n.category}</span>
                   <div className="text-muted" style={{ fontSize: 12.5, marginTop: 4 }}>{n.note}</div>
@@ -200,17 +298,7 @@ export function FacultyMentoringView({ data }: { data: FacultyRecord }) {
       )}
 
       <Modal open={Boolean(target)} title={target ? `Schedule Mentoring · ${str(target.name)}` : "Mentoring Note"} onClose={() => setTarget(null)}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!target || !mNote.trim()) return;
-            setNotes((p) => [{ student: str(target.name), date: mDate, category: mCat, note: mNote.trim(), followUp: mFollow }, ...p]);
-            setTarget(null);
-            setNotice("Confidential note added to in-session preview only — NOT persisted to backend.");
-          }}
-          className="stack"
-          style={{ gap: 12 }}
-        >
+        <form onSubmit={handleSaveNote} className="stack" style={{ gap: 12 }}>
           <div className="grid-2">
             <div className="field"><label htmlFor="mn-date">Meeting Date</label><input id="mn-date" type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} required /></div>
             <div className="field"><label htmlFor="mn-cat">Category</label><select id="mn-cat" value={mCat} onChange={(e) => setMCat(e.target.value)}><option>Academic Progress</option><option>Attendance Concern</option><option>Career Guidance</option><option>Personal Support</option></select></div>
@@ -219,7 +307,7 @@ export function FacultyMentoringView({ data }: { data: FacultyRecord }) {
           <div className="field"><label htmlFor="mn-fu">Follow-up Date</label><input id="mn-fu" type="date" value={mFollow} onChange={(e) => setMFollow(e.target.value)} /></div>
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setTarget(null)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Add to Preview</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving..." : "Save Note"}</button>
           </div>
         </form>
       </Modal>
@@ -228,18 +316,53 @@ export function FacultyMentoringView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 16. Student Requests ──────────────────────────────────────────────── */
-export function FacultyStudentRequestsView({ data }: { data: FacultyRecord }) {
+export function FacultyStudentRequestsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const requests = asArray(data.requests);
   const [selected, setSelected] = useState<FacultyRecord | null>(null);
   const [reply, setReply] = useState("");
   const [action, setAction] = useState("Respond");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    const id = str(selected.id);
+    setBusy(true);
+    setErr("");
+    try {
+      const endpoint = action === "Forward to HOD"
+        ? `/api/faculty/requests/${encodeURIComponent(id)}/forward`
+        : `/api/faculty/requests/${encodeURIComponent(id)}/respond`;
+      const res = await boltFetch<FacultyRecord>(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ action, remarks: reply.trim() }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Request update failed."));
+      } else {
+        setSelected(null);
+        setNotice(`${action} submitted.`);
+        onUpdated(`Student request ${action.toLowerCase()} complete.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Student Requests" subtitle="Review student queries, provide clarification, or escalate to HOD" badge="API Pending (Respond)" />
-      <PendingApiBanner endpoints={["POST /api/faculty/requests/{id}/respond", "POST /api/faculty/requests/{id}/forward"]} note="Request list loads live from GET /api/faculty/dashboard; responses await a Faculty response endpoint." />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <PageHeader title="Student Requests" subtitle="Review student queries, provide clarification, or escalate to HOD" />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <SectionCard title={`Assigned Requests (${requests.length})`}>
         {requests.length === 0 ? (
@@ -251,13 +374,13 @@ export function FacultyStudentRequestsView({ data }: { data: FacultyRecord }) {
               <tbody>
                 {requests.map((r) => (
                   <tr key={str(r.id)}>
-                    <td className="tabular">{str(r.id)}</td>
+                    <td className="tabular">{str(r.id).slice(0, 8)}</td>
                     <td className="tabular">{str(r.student_id)}</td>
                     <td><span className="pill info">{str(r.category)}</span></td>
                     <td style={{ maxWidth: 320 }}>{str(r.description)}</td>
                     <td><StatusBadge value={r.status || "Open"} /></td>
                     <td>
-                      <button type="button" className="btn btn-sm" onClick={() => { setSelected(r); setReply(""); }}>
+                      <button type="button" className="btn btn-sm" onClick={() => { setSelected(r); setReply(str(r.response, "")); }}>
                         <MessageSquare size={12} /> Review
                       </button>
                     </td>
@@ -269,17 +392,9 @@ export function FacultyStudentRequestsView({ data }: { data: FacultyRecord }) {
         )}
       </SectionCard>
 
-      <Modal open={Boolean(selected)} title={selected ? `Request ${str(selected.id)}` : "Request"} onClose={() => setSelected(null)}>
+      <Modal open={Boolean(selected)} title={selected ? `Request ${str(selected.id).slice(0, 8)}` : "Request"} onClose={() => setSelected(null)}>
         {selected && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSelected(null);
-              setNotice(`${action} validated in-session preview only — NOT persisted to backend.`);
-            }}
-            className="stack"
-            style={{ gap: 12 }}
-          >
+          <form onSubmit={handleSubmit} className="stack" style={{ gap: 12 }}>
             <div className="kv-grid" style={{ padding: 10, background: "var(--color-surface-subtle)", borderRadius: 8 }}>
               <div><div className="kv-key">Student</div><div className="kv-val">{str(selected.student_id)}</div></div>
               <div><div className="kv-key">Category</div><div className="kv-val">{str(selected.category)}</div></div>
@@ -297,7 +412,7 @@ export function FacultyStudentRequestsView({ data }: { data: FacultyRecord }) {
             </div>
             <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Validate Preview</button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving..." : "Submit Action"}</button>
             </div>
           </form>
         )}
@@ -307,7 +422,13 @@ export function FacultyStudentRequestsView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 17. Faculty Leave ─────────────────────────────────────────────────── */
-export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
+export function FacultyLeaveView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const leaves = asArray(data.leaves);
   const timetable = asArray(data.timetable);
 
@@ -316,10 +437,11 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
   const [fromDate, setFromDate] = useState("2027-01-12");
   const [toDate, setToDate] = useState("2027-01-13");
   const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
 
-  function handleApply(e: React.FormEvent) {
+  async function handleApply(e: React.FormEvent) {
     e.preventDefault();
     if (toDate < fromDate) {
       setErr("End date must be on or after start date.");
@@ -329,10 +451,52 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
       setErr("Provide a clear leave reason (at least 5 characters).");
       return;
     }
+    setBusy(true);
     setErr("");
-    setOpen(false);
-    setReason("");
-    setNotice("Leave form validated for preview only — NOT submitted. Connect POST /api/faculty/leaves to route to HOD.");
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/leaves", {
+        method: "POST",
+        body: JSON.stringify({
+          leave_type: lType,
+          from_date: fromDate,
+          to_date: toDate,
+          reason: reason.trim(),
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to submit leave request."));
+      } else {
+        setOpen(false);
+        setReason("");
+        setNotice("Leave request submitted to HOD.");
+        onUpdated("Faculty leave request submitted.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelLeave(id: string) {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/leaves/${encodeURIComponent(id)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to cancel leave request."));
+      } else {
+        setNotice("Leave request cancelled.");
+        onUpdated("Leave request cancelled.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -340,10 +504,8 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
       <PageHeader
         title="Faculty Leave"
         subtitle="Apply for leave, review affected classes, and track HOD approval status"
-        badge="API Pending (Apply)"
         action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}><Plus size={13} /> Apply for Leave</button>}
       />
-      <PendingApiBanner endpoints={["POST /api/faculty/leaves", "POST /api/faculty/leaves/{id}/cancel"]} note="Existing leave records load live from GET /api/faculty/dashboard; submitting new applications awaits POST /api/faculty/leaves." />
       <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <div className="kpi-grid">
@@ -359,15 +521,22 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>From</th><th>To</th><th>Reason</th><th>Status</th></tr></thead>
+              <thead><tr><th>ID</th><th>From</th><th>To</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {leaves.map((l) => (
                   <tr key={str(l.id)}>
-                    <td className="tabular">{str(l.id)}</td>
+                    <td className="tabular">{str(l.id).slice(0, 8)}</td>
                     <td className="tabular">{str(l.from_date)}</td>
                     <td className="tabular">{str(l.to_date)}</td>
                     <td>{str(l.reason)}</td>
                     <td><StatusBadge value={l.status || "Pending"} /></td>
+                    <td>
+                      {str(l.status).toLowerCase() === "pending" ? (
+                        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => handleCancelLeave(str(l.id))}>
+                          Cancel
+                        </button>
+                      ) : "—"}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -376,7 +545,7 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
         )}
       </SectionCard>
 
-      <Modal open={open} title="Apply for Faculty Leave (Preview)" onClose={() => setOpen(false)}>
+      <Modal open={open} title="Apply for Faculty Leave" onClose={() => setOpen(false)}>
         <form onSubmit={handleApply} className="stack" style={{ gap: 12 }}>
           <div className="field">
             <label htmlFor="fl-type">Leave Type</label>
@@ -397,7 +566,7 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
           </div>
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary"><Send size={13} /> Validate Preview</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}><Send size={13} /> {busy ? "Submitting..." : "Submit Leave Request"}</button>
           </div>
         </form>
       </Modal>
@@ -406,12 +575,20 @@ export function FacultyLeaveView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 18. Attendance Correction Requests ────────────────────────────────── */
-export function FacultyCorrectionsView({ data }: { data: FacultyRecord }) {
+export function FacultyCorrectionsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const corrections = asArray(data.attendance_corrections);
   const [statusFilter, setStatusFilter] = useState("All");
   const [selected, setSelected] = useState<FacultyRecord | null>(null);
   const [decision, setDecision] = useState("Recommend Approval");
   const [remarks, setRemarks] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
 
   const filtered = useMemo(
@@ -419,23 +596,48 @@ export function FacultyCorrectionsView({ data }: { data: FacultyRecord }) {
     [corrections, statusFilter]
   );
 
+  async function handleDecide(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    const id = str(selected.id);
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/attendance-corrections/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        body: JSON.stringify({ decision, remarks: remarks.trim() }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to submit decision."));
+      } else {
+        setSelected(null);
+        setNotice(`Decision "${decision}" saved (${str(res.status)}).`);
+        onUpdated(`Attendance correction ${str(res.status)}.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Attendance Correction Requests"
         subtitle="Review student correction requests, check 48-hour lock status, and recommend/reject/escalate to HOD"
-        badge="API Pending (Decide)"
       />
-      <PendingApiBanner endpoints={["POST /api/faculty/attendance-corrections/{id}/decide"]} note="Correction requests load live from GET /api/faculty/dashboard; final updates on >48h locked records require HOD escalation." />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <SectionCard
         title={`Correction Requests (${filtered.length})`}
         action={
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="All">All Statuses</option>
+            <option value="Pending">Pending</option>
             <option value="Submitted">Submitted</option>
             <option value="Under Review">Under Review</option>
+            <option value="Escalated to HOD">Escalated to HOD</option>
             <option value="Approved">Approved</option>
             <option value="Rejected">Rejected</option>
           </select>
@@ -455,9 +657,9 @@ export function FacultyCorrectionsView({ data }: { data: FacultyRecord }) {
                     <td className="tabular">{str(c.session_date)}<div className="text-muted" style={{ fontSize: 12 }}>{str(c.period)}</div></td>
                     <td>{str(c.existing_status)} → <strong>{str(c.requested_status)}</strong></td>
                     <td>{c.day_locked ? <span className="pill warn" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><ShieldAlert size={11} /> &gt;48h Locked</span> : <span className="pill ok">Unlocked</span>}</td>
-                    <td><StatusBadge value={c.status || "Submitted"} /></td>
+                    <td><StatusBadge value={c.status || "Pending"} /></td>
                     <td>
-                      <button type="button" className="btn btn-sm" onClick={() => { setSelected(c); setRemarks(""); }}>
+                      <button type="button" className="btn btn-sm" onClick={() => { setSelected(c); setRemarks(str(c.reviewer_response, "")); }}>
                         <Eye size={12} /> Review
                       </button>
                     </td>
@@ -471,15 +673,7 @@ export function FacultyCorrectionsView({ data }: { data: FacultyRecord }) {
 
       <Modal open={Boolean(selected)} title={selected ? `Review Correction · ${str(selected.id)}` : "Review"} onClose={() => setSelected(null)}>
         {selected && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSelected(null);
-              setNotice(`Decision "${decision}" validated in-session preview only — NOT persisted to backend.`);
-            }}
-            className="stack"
-            style={{ gap: 12 }}
-          >
+          <form onSubmit={handleDecide} className="stack" style={{ gap: 12 }}>
             <div className="kv-grid" style={{ padding: 10, background: "var(--color-surface-subtle)", borderRadius: 8 }}>
               <div><div className="kv-key">Student</div><div className="kv-val">{str(selected.student_id)}</div></div>
               <div><div className="kv-key">Subject & Period</div><div className="kv-val">{str(selected.subject_code)} · {str(selected.session_date)} ({str(selected.period)})</div></div>
@@ -502,7 +696,7 @@ export function FacultyCorrectionsView({ data }: { data: FacultyRecord }) {
             </div>
             <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Validate Preview</button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Submitting..." : "Submit Decision"}</button>
             </div>
           </form>
         )}

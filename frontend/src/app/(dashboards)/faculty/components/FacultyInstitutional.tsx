@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BarChart3,
@@ -23,7 +23,6 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "./FacultyShared";
 
@@ -359,25 +358,77 @@ export function FacultyNotificationsView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 22. Settings ──────────────────────────────────────────────────────── */
-export function FacultySettingsView({ data }: { data: FacultyRecord }) {
+export function FacultySettingsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const profile = (data.profile || {}) as FacultyRecord;
-  const [emailAlerts, setEmailAlerts] = useState(true);
-  const [evalAlerts, setEvalAlerts] = useState(true);
-  const [lang, setLang] = useState("English (India)");
+  const initialSettings = (data.settings || {}) as FacultyRecord;
+  const [emailAlerts, setEmailAlerts] = useState(
+    initialSettings.email_alerts !== undefined ? Boolean(initialSettings.email_alerts) : true
+  );
+  const [evalAlerts, setEvalAlerts] = useState(
+    initialSettings.eval_alerts !== undefined ? Boolean(initialSettings.eval_alerts) : true
+  );
+  const [lang, setLang] = useState(str(initialSettings.language, "English (India)"));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    boltFetch<FacultyRecord>("/api/faculty/settings")
+      .then((res) => {
+        if (cancelled || !res || res.ok === false || !res.settings) return;
+        const s = res.settings as FacultyRecord;
+        if (s.email_alerts !== undefined) setEmailAlerts(Boolean(s.email_alerts));
+        if (s.eval_alerts !== undefined) setEvalAlerts(Boolean(s.eval_alerts));
+        if (s.language) setLang(str(s.language, "English (India)"));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSave() {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          email_alerts: emailAlerts,
+          eval_alerts: evalAlerts,
+          language: lang,
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to update settings."));
+      } else {
+        setNotice("Faculty settings saved.");
+        onUpdated("Faculty settings saved.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Settings"
         subtitle="Account preferences, notifications, language, and session details"
-        badge="API Pending"
       />
-      <PendingApiBanner endpoints={["GET /api/faculty/settings", "PATCH /api/faculty/settings"]} note="Use the header user menu to reset your password or sign out right now." />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <div className="grid-2" style={{ alignItems: "start" }}>
-        <SectionCard title="Notification & Display Preferences" subtitle="Preview toggles awaiting backend persistence">
+        <SectionCard title="Notification & Display Preferences" subtitle="Persisted per faculty account">
           <div className="stack" style={{ gap: 12 }}>
             <label className="row" style={{ justifyContent: "space-between", fontSize: 13.5 }}>
               <span>Assignment submission email alerts</span>
@@ -394,8 +445,8 @@ export function FacultySettingsView({ data }: { data: FacultyRecord }) {
                 <option>English (US)</option>
               </select>
             </div>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => setNotice("Preference preview updated in-session only — NOT saved to backend.")}>
-              <Settings size={13} /> Save Preview
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={handleSave}>
+              <Settings size={13} /> {busy ? "Saving..." : "Save Settings"}
             </button>
           </div>
         </SectionCard>

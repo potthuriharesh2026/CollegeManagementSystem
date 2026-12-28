@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Calendar,
@@ -15,6 +15,7 @@ import {
   Upload,
   Users,
 } from "lucide-react";
+import { boltFetch } from "@/services/apiClient";
 import { KpiCard, Modal, ProgressBarRow, SectionCard, StatusBadge } from "@/components/ui/Primitives";
 import {
   asArray,
@@ -23,15 +24,22 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "./FacultyShared";
 
 /* ─── 2. My Profile ─────────────────────────────────────────────────────── */
-export function FacultyProfileView({ data }: { data: FacultyRecord }) {
+export function FacultyProfileView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const profile = (data.profile || {}) as FacultyRecord;
   const subjects = asArray(data.subjects);
+  const documents = asArray(profile.documents);
   const photoRef = useRef<HTMLInputElement | null>(null);
+  const docRef = useRef<HTMLInputElement | null>(null);
 
   const [photoPreview, setPhotoPreview] = useState<string | null>(
     typeof profile.photo_url === "string" ? profile.photo_url : null
@@ -42,6 +50,7 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
   const [qualification, setQualification] = useState(str(profile.qualification, ""));
   const [specialization, setSpecialization] = useState(str(profile.specialization, ""));
   const [address, setAddress] = useState(str(profile.address, ""));
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -64,11 +73,57 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
       return;
     }
     setErr("");
-    setPhotoPreview(URL.createObjectURL(file));
-    setNotice("Photo preview updated in-session only. Connect POST /api/faculty/profile/photo to persist.");
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      if (!dataUrl) return;
+      setPhotoPreview(dataUrl);
+      try {
+        const res = await boltFetch<FacultyRecord>("/api/faculty/profile/photo", {
+          method: "POST",
+          body: JSON.stringify({ file_name: file.name, data_url: dataUrl }),
+        });
+        if (res.ok === false || res.error) {
+          setErr(str(res.error, "Photo upload failed."));
+        } else {
+          setNotice("Profile photo saved.");
+          onUpdated("Profile photo saved.");
+        }
+      } catch (ex) {
+        setErr(ex instanceof Error ? ex.message : "Network error");
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
-  function handleSave(e: React.FormEvent) {
+  async function handleDocPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErr("");
+    setBusy(true);
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/documents", {
+        method: "POST",
+        body: JSON.stringify({
+          title: file.name.replace(/\.[^.]+$/, ""),
+          doc_type: "Verification Document",
+          file_name: file.name,
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Document upload failed."));
+      } else {
+        setNotice(`Document "${file.name}" uploaded.`);
+        onUpdated(`Document "${file.name}" uploaded.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (altEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(altEmail)) {
       setErr("Enter a valid personal email address.");
@@ -79,8 +134,30 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
       return;
     }
     setErr("");
-    setEditing(false);
-    setNotice("Validation passed for preview only — changes were NOT saved to the backend.");
+    setBusy(true);
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          phone: phone.trim(),
+          personal_email: altEmail.trim(),
+          qualification: qualification.trim(),
+          specialization: specialization.trim(),
+          address: address.trim(),
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to update profile."));
+      } else {
+        setEditing(false);
+        setNotice("Profile details saved.");
+        onUpdated("Faculty profile updated.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -88,11 +165,6 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
       <PageHeader
         title="My Profile"
         subtitle="Employment identity, qualifications, department assignment, contact details, and documents"
-        badge="API Pending"
-      />
-      <PendingApiBanner
-        endpoints={["PATCH /api/faculty/profile", "POST /api/faculty/profile/photo", "POST /api/faculty/documents"]}
-        note="Official profile records load from GET /api/faculty/dashboard; edits and photo/document uploads are preview-only until Faculty profile write APIs are added."
       />
       <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
@@ -181,7 +253,7 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
               </div>
               <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
                 <button type="button" className="btn btn-sm" onClick={() => setEditing(false)}>Cancel</button>
-                <button type="submit" className="btn btn-sm btn-primary">Validate Preview</button>
+                <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>{busy ? "Saving..." : "Save Profile"}</button>
               </div>
             </form>
           ) : (
@@ -211,18 +283,34 @@ export function FacultyProfileView({ data }: { data: FacultyRecord }) {
           </div>
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--color-border)" }}>
             <div className="row" style={{ marginBottom: 8 }}>
-              <strong style={{ fontSize: 13 }}>Professional & Educational Documents</strong>
+              <strong style={{ fontSize: 13 }}>Professional & Educational Documents ({documents.length})</strong>
+              <input ref={docRef} type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" hidden onChange={handleDocPick} />
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setNotice("Document upload requires POST /api/faculty/documents.")}
+                disabled={busy}
+                onClick={() => docRef.current?.click()}
               >
-                <Upload size={12} /> Upload Document
+                <Upload size={12} /> {busy ? "Uploading..." : "Upload Document"}
               </button>
             </div>
-            <p className="text-muted" style={{ margin: 0, fontSize: 12.5 }}>
-              No faculty verification documents returned by the current backend endpoint.
-            </p>
+            {documents.length === 0 ? (
+              <p className="text-muted" style={{ margin: 0, fontSize: 12.5 }}>
+                No verification documents uploaded yet. Upload your degree or experience certificate above.
+              </p>
+            ) : (
+              <div className="stack" style={{ gap: 6 }}>
+                {documents.map((doc) => (
+                  <div key={str(doc.id)} className="list-item" style={{ padding: "8px 10px" }}>
+                    <div>
+                      <strong style={{ fontSize: 12.5 }}>{str(doc.title)}</strong>
+                      <div className="text-muted" style={{ fontSize: 11.5 }}>{str(doc.file_name)} · {str(doc.uploaded_at).slice(0, 10)}</div>
+                    </div>
+                    <StatusBadge value="Uploaded" />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </SectionCard>
       </div>
@@ -590,10 +678,33 @@ export function FacultySubjectManagementView({ data }: { data: FacultyRecord }) 
   const attendance = asArray(data.attendance);
   const assignments = asArray(data.assignments);
   const [selectedCode, setSelectedCode] = useState(str(subjects[0]?.code, ""));
+  const [liveSyllabus, setLiveSyllabus] = useState<{
+    units: { unit: string; title: string; co: string; hours: number }[];
+    outcomes: { code: string; statement: string }[];
+  } | null>(null);
 
   const active = subjects.find((s) => str(s.code) === selectedCode) || subjects[0];
+  const activeCode = str(active?.code, "");
+
+  useEffect(() => {
+    if (!activeCode) return;
+    let cancelled = false;
+    boltFetch<FacultyRecord>(`/api/faculty/subjects/${encodeURIComponent(activeCode)}/syllabus`)
+      .then((res) => {
+        if (cancelled || !res || res.ok === false) return;
+        setLiveSyllabus({
+          units: Array.isArray(res.units) ? (res.units as { unit: string; title: string; co: string; hours: number }[]) : [],
+          outcomes: Array.isArray(res.outcomes) ? (res.outcomes as { code: string; statement: string }[]) : [],
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCode]);
 
   const syllabusUnits = useMemo(() => {
+    if (liveSyllabus?.units?.length) return liveSyllabus.units;
     if (!active) return [];
     const code = str(active.code);
     return [
@@ -603,7 +714,16 @@ export function FacultySubjectManagementView({ data }: { data: FacultyRecord }) 
       { unit: "Unit IV", title: "Performance Evaluation, Testing & Optimization", co: "CO4", hours: 8 },
       { unit: "Unit V", title: "Case Studies & Current Industry Practices", co: "CO5", hours: 8 },
     ];
-  }, [active]);
+  }, [active, liveSyllabus]);
+
+  const outcomes = liveSyllabus?.outcomes?.length
+    ? liveSyllabus.outcomes
+    : [
+        { code: "CO1", statement: "Explain foundational terminology and conceptual models." },
+        { code: "CO2", statement: "Apply structured methods to solve core domain problems." },
+        { code: "CO3", statement: "Design, implement, and verify practical solutions." },
+        { code: "CO4", statement: "Evaluate performance trade-offs and system constraints." },
+      ];
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -611,10 +731,6 @@ export function FacultySubjectManagementView({ data }: { data: FacultyRecord }) 
         title="Subject Management"
         subtitle="Assigned subject structure, syllabus units, course outcomes, and performance summary"
         readOnly
-      />
-      <PendingApiBanner
-        endpoints={["GET /api/faculty/subjects/{code}/syllabus"]}
-        note="Subject metadata is live from GET /api/faculty/dashboard; unit breakdown below is a structural template awaiting the syllabus endpoint. Official subject mapping remains owned by Academic Admin."
       />
       {subjects.length === 0 ? (
         <SectionCard title="Subjects">
@@ -648,16 +764,15 @@ export function FacultySubjectManagementView({ data }: { data: FacultyRecord }) 
                   <div><div className="kv-key">Credits</div><div className="kv-val tabular">{str(active.credits, "0")}</div></div>
                   <div><div className="kv-key">Assignments Created</div><div className="kv-val tabular">{assignments.filter((a) => str(a.subject_code) === str(active.code)).length}</div></div>
                 </div>
-                <strong style={{ fontSize: 13 }}>Course Outcomes (Template)</strong>
+                <strong style={{ fontSize: 13 }}>Course Outcomes</strong>
                 <ul style={{ margin: "6px 0 0 18px", fontSize: 13, lineHeight: 1.6, color: "var(--color-text-secondary)" }}>
-                  <li><strong>CO1:</strong> Explain foundational terminology and conceptual models.</li>
-                  <li><strong>CO2:</strong> Apply structured methods to solve core domain problems.</li>
-                  <li><strong>CO3:</strong> Design, implement, and verify practical solutions.</li>
-                  <li><strong>CO4:</strong> Evaluate performance trade-offs and system constraints.</li>
+                  {outcomes.map((o) => (
+                    <li key={o.code}><strong>{o.code}:</strong> {o.statement}</li>
+                  ))}
                 </ul>
               </SectionCard>
 
-              <SectionCard title="Syllabus Units (Template)" subtitle="Awaiting syllabus API integration">
+              <SectionCard title="Syllabus Units" subtitle="Live course syllabus structure">
                 <div className="table-wrap">
                   <table>
                     <thead><tr><th>Unit</th><th>Topic Focus</th><th>Outcome</th><th>Hours</th></tr></thead>

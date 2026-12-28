@@ -132,6 +132,41 @@ const tabInternships: V1TabSpec = {
   rowActions: [{ label: "Mark Complete", method: "POST", endpoint: "/api/v1/placement/internships/{id}/complete" }],
 };
 
+const tabTrainings = (canManage: boolean): V1TabSpec => ({
+  id: "trainings",
+  label: "Pre-Placement Trainings",
+  listEndpoint: "/api/v1/placement/trainings",
+  ...(canManage
+    ? {
+        createEndpoint: "/api/v1/placement/trainings",
+        createLabel: "Schedule Training",
+        createFields: [
+          { name: "title", label: "Title", required: true },
+          { name: "session_date", label: "Session Date", type: "date", required: true },
+          { name: "trainer_name", label: "Trainer" },
+          { name: "topics", label: "Topics" },
+          { name: "attendee_count", label: "Attendees", type: "number", defaultValue: 0 },
+        ],
+      }
+    : {}),
+  columns: ["title", "trainer_name", "session_date", "attendee_count"],
+});
+
+const tabResumes: V1TabSpec = {
+  id: "resumes",
+  label: "Resumes & Portfolios",
+  listEndpoint: "/api/v1/placement/resumes",
+  createEndpoint: "/api/v1/placement/resumes",
+  createLabel: "Register Resume",
+  createFields: [
+    { name: "student_user_id", label: "Student User UUID", required: true },
+    { name: "document_id", label: "Document UUID", required: true },
+    { name: "title", label: "Title", required: true, defaultValue: "Primary Resume" },
+    { name: "version", label: "Version", type: "number", defaultValue: 1 },
+  ],
+  columns: ["title", "version", "is_default", "student_user_id"],
+};
+
 const RESEARCH_TABS: V1TabSpec[] = [
   {
     id: "grants",
@@ -218,6 +253,21 @@ const RESEARCH_TABS: V1TabSpec[] = [
       },
     ],
   },
+  {
+    id: "research-projects",
+    label: "Research Projects",
+    listEndpoint: "/api/v1/research/projects",
+    createEndpoint: "/api/v1/research/projects",
+    createLabel: "Register Project",
+    createFields: [
+      { name: "project_code", label: "Project Code", required: true },
+      { name: "title", label: "Title", required: true },
+      { name: "principal_investigator_id", label: "PI User UUID", required: true },
+      { name: "start_date", label: "Start Date", type: "date", required: true },
+      { name: "end_date", label: "End Date", type: "date" },
+    ],
+    columns: ["project_code", "title", "principal_investigator_id", "status"],
+  },
 ];
 
 const GRADUATION_TABS = (canManage: boolean): V1TabSpec[] => [
@@ -281,6 +331,24 @@ const GRADUATION_TABS = (canManage: boolean): V1TabSpec[] => [
           rowActions: [{ label: "Revoke", method: "POST", endpoint: "/api/v1/graduation/certificates/{id}/revoke" }],
         }
       : {}),
+  },
+  {
+    id: "grad-applications",
+    label: "Graduation Applications",
+    listEndpoint: "/api/v1/graduation/applications",
+    ...(canManage
+      ? {
+          createEndpoint: "/api/v1/graduation/applications",
+          createLabel: "Submit Graduation Application",
+          createFields: [
+            { name: "student_user_id", label: "Student User UUID", required: true },
+            { name: "programme_id", label: "Programme UUID", required: true },
+            { name: "credit_check_passed", label: "Credit Check Passed", type: "boolean", defaultValue: true },
+            { name: "remarks", label: "Remarks" },
+          ],
+        }
+      : {}),
+    columns: ["student_user_id", "programme_id", "credit_check_passed", "clearance_passed", "status"],
   },
 ];
 
@@ -367,6 +435,25 @@ const ALUMNI_TABS = (canManage: boolean): V1TabSpec[] => [
         }
       : {}),
     columns: ["receipt_reference", "amount", "purpose", "donated_at"],
+  },
+  {
+    id: "alumni-referrals",
+    label: "Job Referrals",
+    listEndpoint: "/api/v1/alumni/referrals",
+    ...(canManage
+      ? {
+          createEndpoint: "/api/v1/alumni/referrals",
+          createLabel: "Post Job Referral",
+          createFields: [
+            { name: "alumni_id", label: "Alumni Profile UUID", required: true },
+            { name: "company_name", label: "Company Name", required: true },
+            { name: "role_title", label: "Role Title", required: true },
+            { name: "application_url", label: "Application URL" },
+            { name: "notes", label: "Notes" },
+          ],
+        }
+      : {}),
+    columns: ["company_name", "role_title", "application_url", "is_open"],
   },
 ];
 
@@ -509,7 +596,51 @@ const ADMISSIONS_TABS: V1TabSpec[] = [
           { name: "phone", label: "Phone", required: true },
         ],
       },
+      {
+        label: "Withdraw",
+        method: "POST",
+        endpoint: "/api/v1/admission/students/{id}/withdraw",
+        tone: "danger",
+        fields: [
+          { name: "effective_date", label: "Effective Date", type: "date", required: true },
+          { name: "reason", label: "Reason", required: true },
+        ],
+      },
+      {
+        label: "Transfer",
+        method: "POST",
+        endpoint: "/api/v1/admission/students/{id}/transfer",
+        fields: [
+          { name: "effective_date", label: "Effective Date", type: "date", required: true },
+          { name: "target_institution_name", label: "Target Institution" },
+          { name: "reason", label: "Reason" },
+        ],
+      },
+      {
+        label: "Readmit",
+        method: "POST",
+        endpoint: "/api/v1/admission/students/{id}/readmit",
+        fields: [
+          { name: "effective_date", label: "Effective Date", type: "date", required: true },
+          { name: "reason", label: "Reason" },
+        ],
+      },
     ],
+  },
+  {
+    id: "adm-batches",
+    label: "Student Batches",
+    listEndpoint: "/api/v1/admission/batches",
+    createEndpoint: "/api/v1/admission/batches",
+    createLabel: "Create Batch",
+    createFields: [
+      { name: "programme_id", label: "Programme UUID", required: true },
+      { name: "academic_year_code", label: "Academic Year", required: true, defaultValue: "2026-27" },
+      { name: "section", label: "Section", defaultValue: "A" },
+      { name: "semester_number", label: "Semester", type: "number", defaultValue: 1 },
+      { name: "capacity", label: "Capacity", type: "number", defaultValue: 60 },
+    ],
+    columns: ["academic_year_code", "section", "semester_number", "capacity", "programme_id"],
   },
   {
     id: "seat-matrix",
@@ -930,6 +1061,23 @@ const HR_RECRUITMENT_TABS = (canManage: boolean): V1TabSpec[] => [
     columns: ["employee_id", "resignation_date", "last_working_date", "status"],
     ...(canManage ? { rowActions: [{ label: "Complete Exit", method: "POST", endpoint: "/api/v1/hr/exits/{id}/complete" }] } : {}),
   },
+  {
+    id: "emp-documents",
+    label: "Employee Documents",
+    listEndpoint: "/api/v1/hr/employee-documents",
+    ...(canManage
+      ? {
+          createEndpoint: "/api/v1/hr/employee-documents",
+          createLabel: "Link Document",
+          createFields: [
+            { name: "employee_id", label: "Employee UUID", required: true },
+            { name: "document_id", label: "Document UUID", required: true },
+            { name: "document_type", label: "Document Type", required: true },
+          ],
+        }
+      : {}),
+    columns: ["employee_id", "document_type", "verified", "document_id"],
+  },
 ];
 
 const TEACHING_RESOURCES_TABS = (canManage: boolean): V1TabSpec[] => [
@@ -1261,6 +1409,47 @@ const CAMPUS_OPS_EXTRA_TABS: V1TabSpec[] = [
     columns: ["borrower_user_id", "issued_at", "due_date", "fine_amount", "status"],
     rowActions: [{ label: "Return Book", method: "POST", endpoint: "/api/v1/campus-ops/library/loans/{id}/return", tone: "primary" }],
   },
+  {
+    id: "assets-registry",
+    label: "Campus Assets",
+    listEndpoint: "/api/v1/campus-ops/assets",
+    createEndpoint: "/api/v1/campus-ops/assets",
+    createLabel: "Register Asset",
+    createFields: [
+      { name: "asset_tag", label: "Asset Tag", required: true },
+      { name: "name", label: "Asset Name", required: true },
+      { name: "category", label: "Category", defaultValue: "EQUIPMENT" },
+      { name: "purchase_cost", label: "Cost", defaultValue: "0.00" },
+      { name: "purchase_date", label: "Purchase Date", type: "date" },
+    ],
+    columns: ["asset_tag", "name", "category", "purchase_cost", "status"],
+  },
+  {
+    id: "laboratories",
+    label: "Laboratories",
+    listEndpoint: "/api/v1/campus-ops/laboratories",
+    createEndpoint: "/api/v1/campus-ops/laboratories",
+    createLabel: "Add Laboratory",
+    createFields: [
+      { name: "code", label: "Lab Code", required: true },
+      { name: "name", label: "Lab Name", required: true },
+      { name: "capacity", label: "Capacity", type: "number", defaultValue: 30 },
+    ],
+    columns: ["code", "name", "capacity", "is_active"],
+  },
+  {
+    id: "purchase-orders",
+    label: "Purchase Orders",
+    listEndpoint: "/api/v1/campus-ops/purchase-orders",
+    createEndpoint: "/api/v1/campus-ops/purchase-orders",
+    createLabel: "Create PO",
+    createFields: [
+      { name: "po_number", label: "PO Number", required: true },
+      { name: "vendor_id", label: "Vendor UUID", required: true },
+      { name: "total_amount", label: "Total Amount", required: true, defaultValue: "0.00" },
+    ],
+    columns: ["po_number", "vendor_id", "total_amount", "status"],
+  },
 ];
 
 const FINANCE_LEDGER_TABS: V1TabSpec[] = [
@@ -1399,6 +1588,37 @@ const FINANCE_LEDGER_TABS: V1TabSpec[] = [
     ],
     columns: ["reconciliation_date", "statement_reference", "expected_settlement_amount", "status"],
   },
+  {
+    id: "vendors",
+    label: "Vendors",
+    listEndpoint: "/api/v1/finance/vendors",
+    createEndpoint: "/api/v1/finance/vendors",
+    createLabel: "Add Vendor",
+    createFields: [
+      { name: "code", label: "Vendor Code", required: true },
+      { name: "name", label: "Vendor Name", required: true },
+      { name: "tax_id", label: "Tax ID / GSTIN" },
+      { name: "contact_email", label: "Email" },
+    ],
+    columns: ["code", "name", "tax_id", "contact_email", "is_active"],
+  },
+  {
+    id: "vendor-bills",
+    label: "Vendor Bills",
+    listEndpoint: "/api/v1/finance/vendor-bills",
+    createEndpoint: "/api/v1/finance/vendor-bills",
+    createLabel: "Record Vendor Bill",
+    createFields: [
+      { name: "vendor_id", label: "Vendor UUID", required: true },
+      { name: "bill_number", label: "Bill Number", required: true },
+      { name: "bill_date", label: "Bill Date", type: "date", required: true },
+      { name: "due_date", label: "Due Date", type: "date", required: true },
+      { name: "amount", label: "Amount", required: true, defaultValue: "0.00" },
+      { name: "description", label: "Description" },
+    ],
+    columns: ["bill_number", "vendor_id", "bill_date", "due_date", "amount", "status"],
+    rowActions: [{ label: "Pay Bill", method: "POST", endpoint: "/api/v1/finance/vendor-bills/{id}/pay", tone: "primary" }],
+  },
 ];
 
 const SECURITY_DPDP_TABS: V1TabSpec[] = [
@@ -1499,6 +1719,20 @@ const SYSTEM_GOV_TABS: V1TabSpec[] = [
         fields: [{ name: "name", label: "Name" }],
       },
     ],
+  },
+  {
+    id: "schools",
+    label: "Schools / Faculties",
+    listEndpoint: "/api/v1/system/schools",
+    createEndpoint: "/api/v1/system/schools",
+    createLabel: "Add School",
+    createFields: [
+      { name: "code", label: "School Code", required: true },
+      { name: "name", label: "School Name", required: true },
+      { name: "campus_id", label: "Campus UUID" },
+      { name: "dean_user_id", label: "Dean User UUID" },
+    ],
+    columns: ["code", "name", "campus_id", "is_active"],
   },
   {
     id: "sys-users",
@@ -1691,6 +1925,8 @@ export function resolveV1ModuleSpec(role: string, moduleName: string): V1ModuleS
           tabPlacementOffers(canManagePlacement),
           tabInternships,
           tabPlacementEmployers,
+          tabTrainings(canManagePlacement),
+          tabResumes,
         ],
       };
 
@@ -1907,6 +2143,21 @@ export function resolveV1ModuleSpec(role: string, moduleName: string): V1ModuleS
             listEndpoint: "/api/academic-admin/faculty-workload",
           },
           {
+            id: "elective-groups",
+            label: "Elective Groups",
+            listEndpoint: "/api/v1/academic/elective-groups",
+            createEndpoint: "/api/v1/academic/elective-groups",
+            createLabel: "Create Elective Group",
+            createFields: [
+              { name: "programme_id", label: "Programme UUID", required: true },
+              { name: "semester_number", label: "Semester", type: "number", required: true, defaultValue: 5 },
+              { name: "name", label: "Group Name", required: true },
+              { name: "min_courses", label: "Min Courses", type: "number", defaultValue: 1 },
+              { name: "max_courses", label: "Max Courses", type: "number", defaultValue: 2 },
+            ],
+            columns: ["name", "semester_number", "min_courses", "max_courses", "programme_id"],
+          },
+          {
             id: "progressions",
             label: "Progressions",
             listEndpoint: "/api/v1/academic/progressions",
@@ -2054,6 +2305,76 @@ export function resolveV1ModuleSpec(role: string, moduleName: string): V1ModuleS
             listEndpoint: "/api/v1/exam/transcripts",
             columns: ["transcript_number", "verification_hash", "cgpa", "total_credits_earned", "issued_at"],
           },
+          {
+            id: "exam-registrations",
+            label: "Exam Registrations",
+            listEndpoint: "/api/v1/exam/registrations",
+            createEndpoint: "/api/v1/exam/registrations",
+            createLabel: "Register Candidate",
+            createFields: [
+              { name: "exam_session_id", label: "Exam Session UUID", required: true },
+              { name: "student_user_id", label: "Student User UUID", required: true },
+              { name: "course_id", label: "Course UUID", required: true },
+              { name: "exam_type", label: "Exam Type", type: "select", options: ["REGULAR", "SUPPLEMENTARY"], defaultValue: "REGULAR" },
+              { name: "fee_cleared", label: "Fee Cleared", type: "boolean", defaultValue: true },
+            ],
+            columns: ["exam_session_id", "student_user_id", "course_id", "exam_type", "status"],
+          },
+          {
+            id: "invigilators",
+            label: "Invigilators",
+            listEndpoint: "/api/v1/exam/invigilators",
+            createEndpoint: "/api/v1/exam/invigilators",
+            createLabel: "Assign Invigilator",
+            createFields: [
+              { name: "exam_schedule_id", label: "Schedule UUID", required: true },
+              { name: "faculty_user_id", label: "Faculty User UUID", required: true },
+              { name: "room_code", label: "Room Code", required: true },
+              { name: "duty_role", label: "Duty Role", defaultValue: "INVIGILATOR" },
+            ],
+            columns: ["exam_schedule_id", "faculty_user_id", "room_code", "duty_role"],
+          },
+          {
+            id: "question-papers",
+            label: "Question Papers",
+            listEndpoint: "/api/v1/exam/question-papers",
+            createEndpoint: "/api/v1/exam/question-papers",
+            createLabel: "Upload Question Paper",
+            createFields: [
+              { name: "exam_schedule_id", label: "Schedule UUID", required: true },
+              { name: "document_id", label: "Document UUID", required: true },
+              { name: "set_code", label: "Set Code", defaultValue: "SET-A" },
+            ],
+            columns: ["exam_schedule_id", "set_code", "status", "document_id"],
+          },
+          {
+            id: "evaluators",
+            label: "Evaluators",
+            listEndpoint: "/api/v1/exam/evaluators",
+            createEndpoint: "/api/v1/exam/evaluators",
+            createLabel: "Assign Evaluator",
+            createFields: [
+              { name: "exam_schedule_id", label: "Schedule UUID", required: true },
+              { name: "faculty_user_id", label: "Faculty User UUID", required: true },
+              { name: "max_scripts", label: "Max Scripts", type: "number", defaultValue: 60 },
+            ],
+            columns: ["exam_schedule_id", "faculty_user_id", "max_scripts", "assigned_scripts", "status"],
+          },
+          {
+            id: "answer-bundles",
+            label: "Answer Bundles",
+            listEndpoint: "/api/v1/exam/answer-bundles",
+            createEndpoint: "/api/v1/exam/answer-bundles",
+            createLabel: "Create Bundle",
+            createFields: [
+              { name: "exam_schedule_id", label: "Schedule UUID", required: true },
+              { name: "bundle_code", label: "Bundle Code", required: true },
+              { name: "anonymous_code_prefix", label: "Code Prefix" },
+              { name: "script_count", label: "Script Count", type: "number", defaultValue: 30 },
+              { name: "evaluator_user_id", label: "Evaluator User UUID" },
+            ],
+            columns: ["bundle_code", "anonymous_code_prefix", "script_count", "status"],
+          },
         ],
       };
 
@@ -2125,6 +2446,21 @@ export function resolveV1ModuleSpec(role: string, moduleName: string): V1ModuleS
               { name: "summary", label: "Summary" },
             ],
             columns: ["report_number", "overall_score", "summary", "generated_at"],
+          },
+          {
+            id: "atrs",
+            label: "Action Taken Reports",
+            listEndpoint: "/api/v1/accreditation/action-taken-reports",
+            createEndpoint: "/api/v1/accreditation/action-taken-reports",
+            createLabel: "Create ATR",
+            createFields: [
+              { name: "cycle_id", label: "Cycle UUID", required: true },
+              { name: "source", label: "Source", defaultValue: "STUDENT_FEEDBACK" },
+              { name: "finding_summary", label: "Finding Summary", required: true },
+              { name: "action_taken", label: "Action Taken" },
+              { name: "target_date", label: "Target Date", type: "date" },
+            ],
+            columns: ["source", "finding_summary", "action_taken", "status", "target_date"],
           },
         ],
       };

@@ -68,7 +68,7 @@ export default function FacultyModuleView({
 }) {
   switch (active) {
     case "My Profile":
-      return <FacultyProfileView data={data} />;
+      return <FacultyProfileView data={data} onUpdated={onUpdated} />;
     case "My Departments and Subjects":
       return <FacultyDepartmentsView data={data} navigate={navigate} />;
     case "Assigned Classes":
@@ -81,25 +81,25 @@ export default function FacultyModuleView({
     case "Assignment Evaluation":
       return <FacultyAssignmentsView data={data} onUpdated={onUpdated} />;
     case "Study Materials":
-      return <FacultyStudyMaterialsView data={data} />;
+      return <FacultyStudyMaterialsView data={data} onUpdated={onUpdated} />;
     case "Lesson Plans":
-      return <FacultyLessonPlansView data={data} />;
+      return <FacultyLessonPlansView data={data} onUpdated={onUpdated} />;
     case "Course Progress":
-      return <FacultyCourseProgressView data={data} />;
+      return <FacultyCourseProgressView data={data} onUpdated={onUpdated} />;
     case "Internal Assessment":
       return <FacultyInternalAssessmentView data={data} onUpdated={onUpdated} />;
     case "Practical and Lab Marks":
       return <FacultyLabMarksView data={data} onUpdated={onUpdated} />;
     case "Examination Duties":
-      return <FacultyExamDutiesView data={data} />;
+      return <FacultyExamDutiesView data={data} onUpdated={onUpdated} />;
     case "Student Mentoring":
-      return <FacultyMentoringView data={data} />;
+      return <FacultyMentoringView data={data} onUpdated={onUpdated} />;
     case "Student Requests":
-      return <FacultyStudentRequestsView data={data} />;
+      return <FacultyStudentRequestsView data={data} onUpdated={onUpdated} />;
     case "Faculty Leave":
-      return <FacultyLeaveView data={data} />;
+      return <FacultyLeaveView data={data} onUpdated={onUpdated} />;
     case "Attendance Correction Requests":
-      return <FacultyCorrectionsView data={data} />;
+      return <FacultyCorrectionsView data={data} onUpdated={onUpdated} />;
     case "NAAC Reports and Evidence":
       return <FacultyNaacView data={data} onUpdated={onUpdated} />;
     case "Reports":
@@ -107,7 +107,7 @@ export default function FacultyModuleView({
     case "Notifications":
       return <FacultyNotificationsView data={data} />;
     case "Settings":
-      return <FacultySettingsView data={data} />;
+      return <FacultySettingsView data={data} onUpdated={onUpdated} />;
     default:
       return null;
   }

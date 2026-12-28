@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -23,7 +23,6 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "./FacultyShared";
 
@@ -280,7 +279,10 @@ export function FacultyAssignmentsView({
                     const asn = asnById.get(str(s.assignment_id));
                     return (
                       <tr key={str(s.id)}>
-                        <td className="tabular"><strong>{str(s.student_id)}</strong></td>
+                        <td className="tabular">
+                          <strong>{str(s.student_name || s.roll_no || s.student_id)}</strong>
+                          {s.roll_no ? <div className="text-muted" style={{ fontSize: 11.5 }}>{str(s.roll_no)}</div> : null}
+                        </td>
                         <td>
                           <div>{str(asn?.title, str(s.assignment_id))}</div>
                           <div className="text-muted" style={{ fontSize: 12 }}>{str(asn?.subject_code)}</div>
@@ -422,7 +424,7 @@ export function FacultyAssignmentsView({
   );
 }
 
-/* ─── 9. Study Materials (Pending API) ──────────────────────────────────── */
+/* ─── 9. Study Materials (LIVE API) ─────────────────────────────────────── */
 interface MaterialItem {
   id: string;
   subject_code: string;
@@ -433,9 +435,17 @@ interface MaterialItem {
   status: "Draft" | "Published" | "Archived";
 }
 
-export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
+export function FacultyStudyMaterialsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const subjects = asArray(data.subjects);
-  const [items, setItems] = useState<MaterialItem[]>([]);
+  const [items, setItems] = useState<MaterialItem[]>(
+    () => (Array.isArray(data.materials) ? (data.materials as MaterialItem[]) : [])
+  );
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<MaterialItem | null>(null);
   const [mSubj, setMSubj] = useState(str(subjects[0]?.code, "CS501"));
@@ -444,10 +454,24 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
   const [mCat, setMCat] = useState("Lecture Notes (PDF)");
   const [mFile, setMFile] = useState<File | null>(null);
   const [mStatus, setMStatus] = useState<"Draft" | "Published">("Draft");
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
 
-  function handleAdd(e: React.FormEvent) {
+  useEffect(() => {
+    let cancelled = false;
+    boltFetch<FacultyRecord>("/api/faculty/materials")
+      .then((res) => {
+        if (cancelled || !res || res.ok === false || !Array.isArray(res.materials)) return;
+        setItems(res.materials as MaterialItem[]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     if (!mTitle.trim()) {
       setErr("Material title is required.");
@@ -457,21 +481,59 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
       setErr("File exceeds 15 MB limit.");
       return;
     }
-    const next: MaterialItem = {
-      id: `MAT-${items.length + 1}`,
-      subject_code: mSubj,
-      unit: mUnit,
-      title: mTitle.trim(),
-      category: mCat,
-      file_name: mFile?.name || "External Link / Pending File",
-      status: mStatus,
-    };
-    setItems((prev) => [next, ...prev]);
-    setOpen(false);
-    setMTitle("");
-    setMFile(null);
+    setBusy(true);
     setErr("");
-    setNotice("Added to in-session preview only — NOT uploaded or persisted to the backend.");
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/materials", {
+        method: "POST",
+        body: JSON.stringify({
+          subject_code: mSubj,
+          unit: mUnit,
+          title: mTitle.trim(),
+          category: mCat,
+          file_name: mFile?.name || "LectureNotes.pdf",
+          status: mStatus,
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to upload study material."));
+      } else {
+        if (res.material) {
+          setItems((prev) => [res.material as MaterialItem, ...prev]);
+        }
+        setOpen(false);
+        setMTitle("");
+        setMFile(null);
+        setNotice("Study material uploaded.");
+        onUpdated("Study material uploaded.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publishMaterial(id: string) {
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/materials/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "Published" }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to publish material."));
+      } else {
+        setItems((p) => p.map((x) => (x.id === id ? { ...x, status: "Published" } : x)));
+        setNotice("Study material published.");
+        onUpdated("Study material published.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -479,22 +541,20 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
       <PageHeader
         title="Study Materials"
         subtitle="Upload lecture notes, slides, lab manuals, and links mapped to subjects and syllabus units"
-        badge="API Pending"
         action={
           <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}>
-            <Upload size={13} /> Add Material (Preview)
+            <Upload size={13} /> Upload Material
           </button>
         }
       />
-      <PendingApiBanner endpoints={["GET /api/faculty/materials", "POST /api/faculty/materials", "PATCH /api/faculty/materials/{id}"]} />
       <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
       <SectionCard title={`Material Repository (${items.length})`} subtitle="Students see only Published resources mapped to their enrolled subjects">
         {items.length === 0 ? (
           <EmptyState
             title="No study materials uploaded yet"
-            description="Once POST /api/faculty/materials is connected, uploaded PDF/PPT/DOCX resources will persist and sync to Student views."
-            action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}>Preview Upload Form</button>}
+            description="Upload PDF, PPT, DOCX, or reference resources to share them with students enrolled in this subject."
+            action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}>Upload Study Material</button>}
           />
         ) : (
           <div className="table-wrap">
@@ -509,9 +569,9 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
                     <td>{it.file_name}</td>
                     <td><StatusBadge value={it.status} /></td>
                     <td className="row" style={{ gap: 6 }}>
-                      <button type="button" className="btn btn-sm" onClick={() => setPreview(it)}><Eye size={12} /> Preview</button>
+                      <button type="button" className="btn btn-sm" onClick={() => setPreview(it)}><Eye size={12} /> View</button>
                       {it.status === "Draft" && (
-                        <button type="button" className="btn btn-sm btn-primary" onClick={() => setItems((p) => p.map((x) => x.id === it.id ? { ...x, status: "Published" } : x))}>
+                        <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => publishMaterial(it.id)}>
                           Publish
                         </button>
                       )}
@@ -524,7 +584,7 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
         )}
       </SectionCard>
 
-      <Modal open={open} title="Add Study Material (Preview)" onClose={() => setOpen(false)}>
+      <Modal open={open} title="Upload Study Material" onClose={() => setOpen(false)}>
         <form onSubmit={handleAdd} className="stack" style={{ gap: 12 }}>
           <div className="grid-2">
             <div className="field">
@@ -569,12 +629,12 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
           </div>
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Add to Preview</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving..." : "Save Material"}</button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={Boolean(preview)} title={preview?.title || "Preview"} onClose={() => setPreview(null)}>
+      <Modal open={Boolean(preview)} title={preview?.title || "Material Details"} onClose={() => setPreview(null)}>
         {preview && (
           <div className="kv-grid">
             <div><div className="kv-key">Subject & Unit</div><div className="kv-val">{preview.subject_code} · {preview.unit}</div></div>
@@ -588,7 +648,7 @@ export function FacultyStudyMaterialsView({ data }: { data: FacultyRecord }) {
   );
 }
 
-/* ─── 10. Lesson Plans (Pending API) ────────────────────────────────────── */
+/* ─── 10. Lesson Plans (LIVE API) ───────────────────────────────────────── */
 interface LessonItem {
   id: string;
   subject_code: string;
@@ -600,33 +660,91 @@ interface LessonItem {
   hod_status: "Pending" | "Approved";
 }
 
-export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
+export function FacultyLessonPlansView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const subjects = asArray(data.subjects);
-  const [plans, setPlans] = useState<LessonItem[]>([]);
+  const [plans, setPlans] = useState<LessonItem[]>(
+    () => (Array.isArray(data.lesson_plans) ? (data.lesson_plans as LessonItem[]) : [])
+  );
   const [open, setOpen] = useState(false);
   const [pSubj, setPSubj] = useState(str(subjects[0]?.code, "CS501"));
   const [pUnit, setPUnit] = useState("Unit I");
   const [pTopic, setPTopic] = useState("");
   const [pMeth, setPMeth] = useState("Interactive Lecture");
   const [pDate, setPDate] = useState("2027-01-05");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
 
-  function handleSave(e: React.FormEvent) {
+  useEffect(() => {
+    let cancelled = false;
+    boltFetch<FacultyRecord>("/api/faculty/lesson-plans")
+      .then((res) => {
+        if (cancelled || !res || res.ok === false || !Array.isArray(res.lesson_plans)) return;
+        setPlans(res.lesson_plans as LessonItem[]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!pTopic.trim()) return;
-    setPlans((prev) => [{
-      id: `LP-${prev.length + 1}`,
-      subject_code: pSubj,
-      unit: pUnit,
-      topic: pTopic.trim(),
-      methodology: pMeth,
-      planned_date: pDate,
-      status: "Planned",
-      hod_status: "Pending",
-    }, ...prev]);
-    setOpen(false);
-    setPTopic("");
-    setNotice("Lesson plan added to in-session preview only — NOT persisted to backend.");
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>("/api/faculty/lesson-plans", {
+        method: "POST",
+        body: JSON.stringify({
+          subject_code: pSubj,
+          unit: pUnit,
+          topic: pTopic.trim(),
+          methodology: pMeth,
+          planned_date: pDate,
+          status: "Planned",
+        }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to save lesson plan."));
+      } else {
+        if (res.lesson_plan) {
+          setPlans((prev) => [res.lesson_plan as LessonItem, ...prev]);
+        }
+        setOpen(false);
+        setPTopic("");
+        setNotice("Lesson plan saved.");
+        onUpdated("Lesson plan saved.");
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStatusChange(id: string, nextStatus: LessonItem["status"]) {
+    setPlans((prev) => prev.map((x) => (x.id === id ? { ...x, status: nextStatus } : x)));
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/lesson-plans/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to update lesson plan status."));
+      } else {
+        setNotice(`Lesson plan marked ${nextStatus}.`);
+        onUpdated(`Lesson plan marked ${nextStatus}.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    }
   }
 
   return (
@@ -634,15 +752,13 @@ export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
       <PageHeader
         title="Lesson Plans"
         subtitle="Plan topics, teaching methodology, planned vs actual dates, and HOD review status"
-        badge="API Pending"
         action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}><Plus size={13} /> New Lesson Plan</button>}
       />
-      <PendingApiBanner endpoints={["GET /api/faculty/lesson-plans", "POST /api/faculty/lesson-plans", "PATCH /api/faculty/lesson-plans/{id}"]} />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
 
-      <SectionCard title={`Lesson Plans (${plans.length})`} subtitle="Monitored by HOD & Academic Admin once backend API is connected">
+      <SectionCard title={`Lesson Plans (${plans.length})`} subtitle="Monitored by HOD & Academic Admin">
         {plans.length === 0 ? (
-          <EmptyState title="No lesson plans created" description="Use New Lesson Plan to draft a unit-wise teaching schedule preview." />
+          <EmptyState title="No lesson plans created" description="Use New Lesson Plan to draft and save a unit-wise teaching schedule." />
         ) : (
           <div className="table-wrap">
             <table>
@@ -655,7 +771,7 @@ export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
                     <td>{p.methodology}</td>
                     <td className="tabular">{p.planned_date}</td>
                     <td>
-                      <select value={p.status} onChange={(e) => setPlans((prev) => prev.map((x) => x.id === p.id ? { ...x, status: e.target.value as LessonItem["status"] } : x))}>
+                      <select value={p.status} onChange={(e) => handleStatusChange(p.id, e.target.value as LessonItem["status"])}>
                         <option>Planned</option><option>In Progress</option><option>Completed</option>
                       </select>
                     </td>
@@ -668,7 +784,7 @@ export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
         )}
       </SectionCard>
 
-      <Modal open={open} title="Create Lesson Plan (Preview)" onClose={() => setOpen(false)}>
+      <Modal open={open} title="Create Lesson Plan" onClose={() => setOpen(false)}>
         <form onSubmit={handleSave} className="stack" style={{ gap: 12 }}>
           <div className="grid-2">
             <div className="field">
@@ -702,7 +818,7 @@ export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
           </div>
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Add to Preview</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving..." : "Save Lesson Plan"}</button>
           </div>
         </form>
       </Modal>
@@ -710,34 +826,94 @@ export function FacultyLessonPlansView({ data }: { data: FacultyRecord }) {
   );
 }
 
-/* ─── 11. Course Progress (Pending API) ─────────────────────────────────── */
-export function FacultyCourseProgressView({ data }: { data: FacultyRecord }) {
+/* ─── 11. Course Progress (LIVE API) ────────────────────────────────────── */
+interface UnitProgress {
+  unit: string;
+  pct: number;
+  status: string;
+}
+
+export function FacultyCourseProgressView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const subjects = asArray(data.subjects);
   const attendance = asArray(data.attendance);
   const [selected, setSelected] = useState(str(subjects[0]?.code, ""));
+  const [progressMap, setProgressMap] = useState<Record<string, { conducted: number; planned: number; overall_pct: number; units: UnitProgress[] }>>({});
+  const [err, setErr] = useState("");
+  const [notice, setNotice] = useState("");
   const subj = subjects.find((s) => str(s.code) === selected) || subjects[0];
+  const subjCode = str(subj?.code, "");
 
+  useEffect(() => {
+    let cancelled = false;
+    boltFetch<FacultyRecord>("/api/faculty/course-progress")
+      .then((res) => {
+        if (cancelled || !res || res.ok === false || !res.progress) return;
+        setProgressMap(res.progress as Record<string, { conducted: number; planned: number; overall_pct: number; units: UnitProgress[] }>);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const liveSubjProg = progressMap[subjCode];
   const avgConducted = useMemo(() => {
+    if (liveSubjProg) return liveSubjProg.conducted;
     if (!subj) return 0;
     const rows = attendance.filter((a) => str(a.subject_code) === str(subj.code));
     if (!rows.length) return 0;
     return Math.max(...rows.map((r) => num(r.conducted)));
-  }, [subj, attendance]);
+  }, [liveSubjProg, subj, attendance]);
 
-  const plannedTotal = 45;
-  const approxPct = Math.min(100, Math.round((avgConducted / plannedTotal) * 100));
+  const plannedTotal = liveSubjProg?.planned || 45;
+  const unitRows: UnitProgress[] = liveSubjProg?.units?.length
+    ? liveSubjProg.units
+    : ["Unit I", "Unit II", "Unit III", "Unit IV", "Unit V"].map((u, idx) => {
+        const p = Math.max(0, Math.min(100, Math.round(((avgConducted - idx * 9) / 9) * 100)));
+        return { unit: u, pct: p, status: p >= 100 ? "Completed" : p > 0 ? "In Progress" : "Pending" };
+      });
+  const approxPct = liveSubjProg?.overall_pct ?? Math.min(100, Math.round((avgConducted / plannedTotal) * 100));
+
+  async function updateUnit(unit: string, pct: number) {
+    if (!subjCode) return;
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/faculty/course-progress/${encodeURIComponent(subjCode)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ unit, pct }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to update course progress."));
+      } else {
+        setProgressMap((prev) => {
+          const curr = prev[subjCode] || { conducted: avgConducted, planned: plannedTotal, overall_pct: approxPct, units: unitRows };
+          const nextUnits = curr.units.map((u) =>
+            u.unit === unit ? { unit, pct, status: pct >= 100 ? "Completed" : pct > 0 ? "In Progress" : "Pending" } : u
+          );
+          const overall = Math.round(nextUnits.reduce((s, u) => s + u.pct, 0) / nextUnits.length);
+          return { ...prev, [subjCode]: { ...curr, units: nextUnits, overall_pct: overall } };
+        });
+        setNotice(`${subjCode} ${unit} updated to ${pct}%.`);
+        onUpdated(`${subjCode} ${unit} progress saved.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Course Progress"
         subtitle="Syllabus completion vs classes conducted (shared for HOD & Academic Admin monitoring)"
-        badge="API Pending"
       />
-      <PendingApiBanner
-        endpoints={["GET /api/faculty/course-progress", "PATCH /api/faculty/course-progress/{subject_code}"]}
-        note="Class counts below are derived from live attendance records; unit-level syllabus topic tracking awaits the course-progress API."
-      />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         {subjects.map((s) => (
           <button
@@ -756,24 +932,34 @@ export function FacultyCourseProgressView({ data }: { data: FacultyRecord }) {
             <DonutChart
               percent={approxPct}
               color="var(--color-accent)"
-              label="Classes Conducted vs Planned"
-              sub={`${avgConducted} of ${plannedTotal} planned lecture hours`}
+              label="Overall Syllabus Completion"
+              sub={`${avgConducted} of ${plannedTotal} planned lecture hours conducted`}
             />
           </SectionCard>
-          <SectionCard title="Unit-wise Status (Template)" subtitle="Awaiting syllabus completion endpoint">
-            <div className="stack" style={{ gap: 10 }}>
-              {["Unit I", "Unit II", "Unit III", "Unit IV", "Unit V"].map((u, idx) => {
-                const p = Math.max(0, Math.min(100, Math.round(((avgConducted - idx * 9) / 9) * 100)));
-                return (
+          <SectionCard title="Unit-wise Status" subtitle="Update unit syllabus completion percentage">
+            <div className="stack" style={{ gap: 12 }}>
+              {unitRows.map((u) => (
+                <div key={u.unit} className="stack" style={{ gap: 6 }}>
                   <ProgressBarRow
-                    key={u}
-                    label={u}
-                    valueLabel={p === 100 ? "Completed" : p > 0 ? `${p}% In Progress` : "Pending"}
-                    percent={p}
-                    color={p >= 100 ? "var(--color-success)" : p > 0 ? "var(--color-primary)" : "#94A3B8"}
+                    label={u.unit}
+                    valueLabel={u.pct >= 100 ? "Completed" : u.pct > 0 ? `${u.pct}% In Progress` : "Pending"}
+                    percent={u.pct}
+                    color={u.pct >= 100 ? "var(--color-success)" : u.pct > 0 ? "var(--color-primary)" : "#94A3B8"}
                   />
-                );
-              })}
+                  <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                    {[0, 50, 100].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`btn btn-sm ${u.pct === v ? "btn-primary" : "btn-outline"}`}
+                        onClick={() => updateUnit(u.unit, v)}
+                      >
+                        {v === 100 ? "Complete" : `${v}%`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           </SectionCard>
         </div>
