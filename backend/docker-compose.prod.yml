@@ -1,0 +1,30 @@
+services:
+  api:
+    command: ["uv", "run", "--no-sync", "python", "manage.py", "runbolt", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      MALWARE_SCANNER_BACKEND: clamav
+      COMMUNICATION_CHANNEL_MODE: live
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  celery-worker:
+    restart: unless-stopped
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      MALWARE_SCANNER_BACKEND: clamav
+      COMMUNICATION_CHANNEL_MODE: live
+
+  celery-beat:
+    restart: unless-stopped
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    profiles: []

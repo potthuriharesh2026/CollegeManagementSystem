@@ -29,6 +29,34 @@ class Campus(TenantScopedModel):
         return f"{self.code} - {self.name}"
 
 
+class School(TenantScopedModel):
+    """College, school, or faculty grouping between Campus and Department."""
+
+    campus = models.ForeignKey(
+        Campus, on_delete=models.PROTECT, null=True, blank=True, related_name="schools"
+    )
+    code = models.CharField(max_length=32)
+    name = models.CharField(max_length=255)
+    dean_user = models.ForeignKey(
+        "system.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="headed_schools",
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        db_table = "system_school"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "code"], name="uq_school_inst_code")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} - {self.name}"
+
+
 class Department(TenantScopedModel):
     """Academic, administrative, or support department within an institution."""
 
@@ -39,6 +67,9 @@ class Department(TenantScopedModel):
 
     campus = models.ForeignKey(
         Campus, on_delete=models.PROTECT, null=True, blank=True, related_name="departments"
+    )
+    school = models.ForeignKey(
+        School, on_delete=models.SET_NULL, null=True, blank=True, related_name="departments"
     )
     parent = models.ForeignKey(
         "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="children"

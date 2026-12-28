@@ -221,3 +221,45 @@ class StudentGuardian(TenantScopedModel):
 
     class Meta:
         db_table = "admission_student_guardian"
+
+
+class StudentBatch(TenantScopedModel):
+    """Batch and section grouping for enrolled students in a programme."""
+
+    programme_id = models.UUIDField(db_index=True)
+    academic_year_code = models.CharField(max_length=32)
+    section = models.CharField(max_length=16, default="A")
+    semester_number = models.PositiveSmallIntegerField(default=1)
+    capacity = models.PositiveIntegerField(default=60)
+    coordinator_user_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        db_table = "admission_student_batch"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "programme_id", "academic_year_code", "section"],
+                name="uq_adm_batch_inst_prog_yr_sec",
+            )
+        ]
+
+
+class StudentStatusTransition(TenantScopedModel):
+    """Audit-tracked transfer, withdrawal, or readmission workflow record."""
+
+    class TransitionType(models.TextChoices):
+        TRANSFER = "TRANSFER", "Transfer"
+        WITHDRAWAL = "WITHDRAWAL", "Withdrawal"
+        READMISSION = "READMISSION", "Readmission"
+
+    student = models.ForeignKey(
+        StudentRecord, on_delete=models.CASCADE, related_name="status_transitions"
+    )
+    transition_type = models.CharField(max_length=16, choices=TransitionType.choices)
+    effective_date = models.DateField()
+    reason = models.TextField(blank=True, default="")
+    target_programme_id = models.UUIDField(null=True, blank=True)
+    target_institution_name = models.CharField(max_length=255, blank=True, default="")
+    approved_by_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        db_table = "admission_student_transition"

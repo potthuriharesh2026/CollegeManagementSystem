@@ -112,9 +112,25 @@ async def api_meta() -> ApiMetaOut:
     )
 
 
+# Load Phase 1-4 Administration extension routes onto domain routers BEFORE include_router().
+import apps.academic.extensions  # noqa: E402, F401
+import apps.accreditation.extensions  # noqa: E402, F401
+import apps.admission.extensions  # noqa: E402, F401
+import apps.alumni.extensions  # noqa: E402, F401
+import apps.campus_ops.extensions  # noqa: E402, F401
+import apps.examination.extensions  # noqa: E402, F401
+import apps.finance.extensions  # noqa: E402, F401
+import apps.graduation.extensions  # noqa: E402, F401
+import apps.hr.extensions  # noqa: E402, F401
+import apps.placement.extensions  # noqa: E402, F401
+import apps.research.extensions  # noqa: E402, F401
+import apps.teaching.extensions  # noqa: E402, F401
+from apps.system.extensions import system_ext_router  # noqa: E402
+
 api.include_router(v1_router)
 for router in system_routers:
     api.include_router(router)
+api.include_router(system_ext_router)
 api.include_router(comm_router)
 api.include_router(academic_router)
 api.include_router(hr_router)

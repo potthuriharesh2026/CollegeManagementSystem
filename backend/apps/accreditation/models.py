@@ -74,3 +74,25 @@ class IqacAuditReport(TenantScopedModel):
 
     class Meta:
         db_table = "accred_iqac_audit_report"
+
+
+class ActionTakenReport(TenantScopedModel):
+    """Feedback and Action Taken Report (ATR) for continuous quality improvement."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        IN_PROGRESS = "IN_PROGRESS", "In Progress"
+        CLOSED = "CLOSED", "Closed"
+
+    cycle = models.ForeignKey(
+        AccreditationCycle, on_delete=models.CASCADE, related_name="action_taken_reports"
+    )
+    source = models.CharField(max_length=64, default="STUDENT_FEEDBACK")
+    finding_summary = models.TextField()
+    action_taken = models.TextField(blank=True, default="")
+    owner_user_id = models.UUIDField(null=True, blank=True)
+    target_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+
+    class Meta:
+        db_table = "accred_action_taken_report"

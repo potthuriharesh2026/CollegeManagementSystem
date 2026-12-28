@@ -177,3 +177,24 @@ class CourseFeedback(TenantScopedModel):
                 name="uq_tl_fb_inst_off_stu",
             )
         ]
+
+
+class StudentLeaveRequest(TenantScopedModel):
+    """Student leave application with approval workflow."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    student_user_id = models.UUIDField(db_index=True)
+    from_date = models.DateField()
+    to_date = models.DateField()
+    reason = models.TextField()
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    decided_by_id = models.UUIDField(null=True, blank=True)
+    remarks = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "tl_student_leave_request"

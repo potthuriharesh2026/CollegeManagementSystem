@@ -232,3 +232,23 @@ class DpdpDataRequest(TenantScopedModel):
     class Meta:
         db_table = "system_dpdp_data_request"
         ordering = ["-created_at"]
+
+
+class DashboardConfig(TenantScopedModel):
+    """Saved dashboard layout and widget configuration scoped to a user or role."""
+
+    user = models.ForeignKey(
+        "system.User",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="dashboard_configs",
+    )
+    role_id = models.UUIDField(null=True, blank=True, db_index=True)
+    name = models.CharField(max_length=128, default="Default Dashboard")
+    widgets = models.JSONField(default=list)
+    is_default = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "system_dashboard_config"
+        ordering = ["-updated_at"]

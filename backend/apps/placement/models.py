@@ -96,3 +96,50 @@ class InternshipLog(TenantScopedModel):
 
     class Meta:
         db_table = "place_internship_log"
+
+
+class TrainingSession(TenantScopedModel):
+    """Placement readiness training workshop or mock drive session."""
+
+    title = models.CharField(max_length=255)
+    trainer_name = models.CharField(max_length=128, blank=True, default="")
+    session_date = models.DateField()
+    topics = models.TextField(blank=True, default="")
+    attendee_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "place_training_session"
+
+
+class StudentResume(TenantScopedModel):
+    """Versioned student resume linked to a controlled document."""
+
+    student_user_id = models.UUIDField(db_index=True)
+    document_id = models.UUIDField()
+    title = models.CharField(max_length=128, default="Primary Resume")
+    version = models.PositiveSmallIntegerField(default=1)
+    is_default = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "place_student_resume"
+
+
+class InterviewRound(TenantScopedModel):
+    """Scheduled interview round/slot for a drive application."""
+
+    class Status(models.TextChoices):
+        SCHEDULED = "SCHEDULED", "Scheduled"
+        COMPLETED = "COMPLETED", "Completed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    application = models.ForeignKey(
+        DriveApplication, on_delete=models.CASCADE, related_name="interviews"
+    )
+    round_name = models.CharField(max_length=64)
+    scheduled_at = models.DateTimeField()
+    panel_or_link = models.CharField(max_length=255, blank=True, default="")
+    outcome = models.CharField(max_length=32, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SCHEDULED)
+
+    class Meta:
+        db_table = "place_interview_round"

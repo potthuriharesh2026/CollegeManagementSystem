@@ -6,6 +6,8 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+from django.db import IntegrityError, transaction
+
 from apps.core.errors import ConflictError
 from apps.core.models import IdempotencyRecord
 from apps.core.rls import tenant_atomic
@@ -50,13 +52,32 @@ def execute_idempotent(
                 raise ConflictError("Idempotency-Key reused with a different request payload")
             return existing.response_status, dict(existing.response_body), True
 
-        body = fn()
-        IdempotencyRecord.objects.create(
-            institution_id=institution_id,
-            scope_key=scope_key,
-            idempotency_key=idempotency_key,
-            request_hash=req_hash,
-            response_status=status_code,
-            response_body=body,
-        )
-        return status_code, body, False
+        try:
+            with transaction.atomic():
+                body = fn()
+                IdempotencyRecord.objects.create(
+                    institution_id=institution_id,
+                    scope_key=scope_key,
+                    idempotency_key=idempotency_key,
+                    request_hash=req_hash,
+                    response_status=status_code,
+                    response_body=body,
+                )
+            return status_code, body, False
+        except IntegrityError:
+            winner = (
+                IdempotencyRecord.objects.select_for_update()
+                .filter(
+                    institution_id=institution_id,
+                    scope_key=scope_key,
+                    idempotency_key=idempotency_key,
+                )
+                .first()
+            )
+            if winner is None:
+                raise
+            if winner.request_hash != req_hash:
+                raise ConflictError(
+                    "Idempotency-Key reused with a different request payload"
+                ) from None
+            return winner.response_status, dict(winner.response_body), True

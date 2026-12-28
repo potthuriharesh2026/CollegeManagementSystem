@@ -7,10 +7,11 @@ from typing import Any
 from uuid import UUID
 
 from celery import shared_task
-from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.models import OutboxEvent
+from apps.core.rls import tenant_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -75,21 +76,49 @@ def dispatch_outbox_event(event: OutboxEvent) -> bool:
         return False
 
 
-@shared_task(name="apps.core.outbox.relay_pending_outbox_events")
-def relay_pending_outbox_events(batch_size: int = 100) -> int:
-    """Relay due pending outbox events using row-level locking."""
+def _relay_institution_outbox(institution_id: UUID, batch_size: int) -> int:
+    """Claim and dispatch due pending outbox events strictly inside tenant RLS context."""
     now = timezone.now()
     processed = 0
-    with transaction.atomic():
+    with tenant_atomic(institution_id):
         events = list(
             OutboxEvent.objects.select_for_update(skip_locked=True)
-            .filter(status=OutboxEvent.Status.PENDING, next_attempt_at__lte=now)
+            .filter(
+                institution_id=institution_id,
+                status=OutboxEvent.Status.PENDING,
+            )
+            .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
             .order_by("created_at")[:batch_size]
         )
         for event in events:
             event.status = OutboxEvent.Status.PROCESSING
             event.save(update_fields=["status", "updated_at"])
     for event in events:
-        if dispatch_outbox_event(event):
-            processed += 1
+        with tenant_atomic(institution_id):
+            if dispatch_outbox_event(event):
+                processed += 1
+    return processed
+
+
+@shared_task(name="apps.core.outbox.relay_pending_outbox_events")
+def relay_pending_outbox_events(
+    batch_size: int = 100, institution_id: str | UUID | None = None
+) -> int:
+    """Relay due pending outbox events per tenant so FORCE ROW LEVEL SECURITY stays enforced."""
+    if institution_id is not None:
+        return _relay_institution_outbox(UUID(str(institution_id)), max(1, batch_size))
+
+    from apps.system.models import Institution
+
+    institution_ids = list(
+        Institution.objects.filter(status=Institution.Status.ACTIVE).values_list("id", flat=True)
+    )
+    processed = 0
+    remaining = max(1, batch_size)
+    for inst_id in institution_ids:
+        if remaining <= 0:
+            break
+        claimed = _relay_institution_outbox(inst_id, remaining)
+        processed += claimed
+        remaining -= claimed
     return processed

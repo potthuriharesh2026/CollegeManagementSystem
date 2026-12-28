@@ -191,3 +191,72 @@ class InventoryItem(TenantScopedModel):
         constraints = [
             models.UniqueConstraint(fields=["institution", "sku"], name="uq_ops_inv_inst_sku")
         ]
+
+
+class PurchaseOrder(TenantScopedModel):
+    """Procurement purchase order issued to a vendor."""
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        APPROVED = "APPROVED", "Approved"
+        RECEIVED = "RECEIVED", "Received"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    po_number = models.CharField(max_length=64)
+    vendor_id = models.UUIDField(db_index=True)
+    department_id = models.UUIDField(null=True, blank=True)
+    items = models.JSONField(default=list)
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    approved_by_id = models.UUIDField(null=True, blank=True)
+    received_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "ops_purchase_order"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "po_number"], name="uq_ops_po_inst_num")
+        ]
+
+
+class Asset(TenantScopedModel):
+    """Fixed institutional asset lifecycle tracker."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "Active"
+        IN_MAINTENANCE = "IN_MAINTENANCE", "In Maintenance"
+        DISPOSED = "DISPOSED", "Disposed"
+
+    asset_tag = models.CharField(max_length=64)
+    name = models.CharField(max_length=255)
+    category = models.CharField(max_length=64, default="EQUIPMENT")
+    department_id = models.UUIDField(null=True, blank=True)
+    custodian_user_id = models.UUIDField(null=True, blank=True, db_index=True)
+    purchase_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    purchase_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+
+    class Meta:
+        db_table = "ops_asset"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "asset_tag"], name="uq_ops_asset_inst_tag"
+            )
+        ]
+
+
+class Laboratory(TenantScopedModel):
+    """Dedicated academic/research laboratory resource and booking metadata."""
+
+    code = models.CharField(max_length=32)
+    name = models.CharField(max_length=255)
+    department_id = models.UUIDField(null=True, blank=True)
+    facility_id = models.UUIDField(null=True, blank=True)
+    capacity = models.PositiveSmallIntegerField(default=30)
+    incharge_user_id = models.UUIDField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "ops_laboratory"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "code"], name="uq_ops_lab_inst_code")
+        ]

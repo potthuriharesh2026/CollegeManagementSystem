@@ -316,3 +316,25 @@ class StudentProgression(TenantScopedModel):
                 name="uq_acad_prog_stu_yr_sem",
             )
         ]
+
+
+class ElectiveGroup(TenantScopedModel):
+    """Elective basket/group enforcing min and max course/credit rules per semester."""
+
+    programme = models.ForeignKey(
+        Programme, on_delete=models.CASCADE, related_name="elective_groups"
+    )
+    semester_number = models.PositiveSmallIntegerField()
+    name = models.CharField(max_length=128)
+    min_courses = models.PositiveSmallIntegerField(default=1)
+    max_courses = models.PositiveSmallIntegerField(default=2)
+    course_ids = models.JSONField(default=list)
+
+    class Meta:
+        db_table = "academic_elective_group"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "programme", "semester_number", "name"],
+                name="uq_acad_eg_inst_prog_sem_name",
+            )
+        ]

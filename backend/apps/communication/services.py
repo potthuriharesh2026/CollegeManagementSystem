@@ -543,22 +543,85 @@ def get_notification_detail(
         return NotificationDetailOut(message=_to_notification_out(msg), delivery_attempts=attempts)
 
 
-def _on_approval_decided(event: OutboxEvent) -> None:
-    """Outbox consumer that logs an in-app notification record on approval completion."""
-    inst_id = event.institution_id
-    with tenant_atomic(inst_id):
+def _create_event_notification(
+    event: OutboxEvent, *, category: str, recipient: str, subject: str, body: str
+) -> None:
+    with tenant_atomic(event.institution_id):
         NotificationMessage.objects.create(
-            institution_id=inst_id,
+            institution_id=event.institution_id,
             channel=Channel.IN_APP,
-            category="GOVERNANCE",
-            recipient_address="workflow-initiator",
-            subject="Approval request updated",
-            body=f"Approval request {event.aggregate_id} status: {event.payload.get('status')}",
-            metadata={"outbox_event_id": str(event.id)},
+            category=category,
+            recipient_address=recipient,
+            subject=subject,
+            body=body,
+            metadata={"outbox_event_id": str(event.id), "event_type": event.event_type},
             status=NotificationMessage.Status.SENT,
             sent_at=timezone.now(),
         )
 
 
+def _on_approval_decided(event: OutboxEvent) -> None:
+    """Outbox consumer that logs an in-app notification record on approval completion."""
+    _create_event_notification(
+        event,
+        category="GOVERNANCE",
+        recipient="workflow-initiator",
+        subject="Approval request updated",
+        body=f"Approval request {event.aggregate_id} status: {event.payload.get('status')}",
+    )
+
+
+def _on_generic_domain_event(event: OutboxEvent) -> None:
+    """Route domain lifecycle events into centralized IN_APP notification records."""
+    event_meta: dict[str, tuple[str, str, str]] = {
+        "system.approval.submitted": ("GOVERNANCE", "approvers", "New approval request submitted"),
+        "admission.offer.issued": ("ADMISSION", "applicant", "Admission offer issued"),
+        "admission.student.enrolled": ("ADMISSION", "student", "Enrollment confirmed"),
+        "admission.student.transfer": ("ADMISSION", "registrar", "Student transfer recorded"),
+        "admission.student.withdrawal": ("ADMISSION", "registrar", "Student withdrawal recorded"),
+        "admission.student.readmission": ("ADMISSION", "registrar", "Student readmission recorded"),
+        "examination.results.published": ("EXAM", "students", "Examination results published"),
+        "exam.results.published": ("EXAM", "students", "Examination results published"),
+        "finance.payment.captured": ("FINANCE", "student", "Payment receipt confirmed"),
+        "hr.payroll.processed": ("HR", "finance-team", "Payroll run processed"),
+        "graduation.certificate.issued": ("GRADUATION", "graduate", "Certificate issued"),
+        "placement.offer.issued": ("PLACEMENT", "student", "Placement offer issued"),
+        "alumni.referral.created": ("PLACEMENT", "placement-cell", "New alumni job referral"),
+        "student_dev.anti_ragging.reported": (
+            "EMERGENCY",
+            "anti-ragging-committee",
+            "Urgent anti-ragging incident reported",
+        ),
+        "comm.circular.published": ("CIRCULAR", "institution", "New circular published"),
+    }
+    category, recipient, subject = event_meta.get(
+        event.event_type, ("SYSTEM", "admin", f"Domain event: {event.event_type}")
+    )
+    _create_event_notification(
+        event,
+        category=category,
+        recipient=recipient,
+        subject=subject,
+        body=f"Event {event.event_type} for {event.aggregate_type} ({event.aggregate_id}).",
+    )
+
+
 def register_communication_outbox_handlers() -> None:
     register_outbox_handler("system.approval.decided", _on_approval_decided)
+    for event_type in (
+        "system.approval.submitted",
+        "admission.offer.issued",
+        "admission.student.enrolled",
+        "admission.student.transfer",
+        "admission.student.withdrawal",
+        "admission.student.readmission",
+        "exam.results.published",
+        "finance.payment.captured",
+        "hr.payroll.processed",
+        "graduation.certificate.issued",
+        "placement.offer.issued",
+        "alumni.referral.created",
+        "student_dev.anti_ragging.reported",
+        "comm.circular.published",
+    ):
+        register_outbox_handler(event_type, _on_generic_domain_event)

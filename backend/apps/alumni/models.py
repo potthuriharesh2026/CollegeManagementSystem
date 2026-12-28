@@ -59,3 +59,35 @@ class AlumniDonation(TenantScopedModel):
 
     class Meta:
         db_table = "alum_donation"
+
+
+class AlumniJobReferral(TenantScopedModel):
+    """Job/internship referral posted by an alumnus (bridges to placement)."""
+
+    alumni = models.ForeignKey(AlumniProfile, on_delete=models.CASCADE, related_name="referrals")
+    company_name = models.CharField(max_length=255)
+    role_title = models.CharField(max_length=255)
+    application_url = models.CharField(max_length=512, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    is_open = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "alum_job_referral"
+
+
+class AlumniChapter(TenantScopedModel):
+    """Regional or batch alumni association chapter."""
+
+    code = models.CharField(max_length=32)
+    name = models.CharField(max_length=255)
+    city = models.CharField(max_length=128, blank=True, default="")
+    coordinator = models.ForeignKey(
+        AlumniProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    member_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "alum_chapter"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "code"], name="uq_alum_chap_inst_code")
+        ]

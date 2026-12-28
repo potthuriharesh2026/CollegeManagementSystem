@@ -209,3 +209,131 @@ class RevaluationRequest(TenantScopedModel):
                 fields=["institution", "marks_entry"], name="uq_exam_reval_inst_marks"
             )
         ]
+
+
+class ExamRegistration(TenantScopedModel):
+    """Student registration for a regular or supplementary/backlog examination."""
+
+    class Status(models.TextChoices):
+        REGISTERED = "REGISTERED", "Registered"
+        FEE_PENDING = "FEE_PENDING", "Fee Pending"
+        APPROVED = "APPROVED", "Approved"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    exam_session = models.ForeignKey(
+        ExamSession, on_delete=models.CASCADE, related_name="registrations"
+    )
+    student_user_id = models.UUIDField(db_index=True)
+    course_id = models.UUIDField(db_index=True)
+    exam_type = models.CharField(
+        max_length=16,
+        choices=ExamSession.ExamType.choices,
+        default=ExamSession.ExamType.REGULAR,
+    )
+    fee_cleared = models.BooleanField(default=False)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.REGISTERED)
+
+    class Meta:
+        db_table = "exam_registration"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "exam_session", "student_user_id", "course_id"],
+                name="uq_exam_reg_inst_sess_stu_crs",
+            )
+        ]
+
+
+class InvigilatorAssignment(TenantScopedModel):
+    """Invigilator duty allocation for an exam schedule and room."""
+
+    exam_schedule = models.ForeignKey(
+        ExamSchedule, on_delete=models.CASCADE, related_name="invigilators"
+    )
+    faculty_user_id = models.UUIDField(db_index=True)
+    room_code = models.CharField(max_length=32)
+    duty_role = models.CharField(max_length=32, default="INVIGILATOR")
+
+    class Meta:
+        db_table = "exam_invigilator_assignment"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "exam_schedule", "faculty_user_id"],
+                name="uq_exam_invig_inst_sched_fac",
+            )
+        ]
+
+
+class QuestionPaper(TenantScopedModel):
+    """Question paper metadata linked to an encrypted/controlled document."""
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        SUBMITTED = "SUBMITTED", "Submitted"
+        APPROVED = "APPROVED", "Approved"
+        SEALED = "SEALED", "Sealed"
+
+    exam_schedule = models.ForeignKey(
+        ExamSchedule, on_delete=models.CASCADE, related_name="question_papers"
+    )
+    document_id = models.UUIDField()
+    set_code = models.CharField(max_length=16, default="SET-A")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    uploaded_by_id = models.UUIDField(null=True, blank=True)
+    approved_by_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        db_table = "exam_question_paper"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "exam_schedule", "set_code"],
+                name="uq_exam_qp_inst_sched_set",
+            )
+        ]
+
+
+class EvaluatorAssignment(TenantScopedModel):
+    """Faculty evaluator assignment for grading answer scripts."""
+
+    exam_schedule = models.ForeignKey(
+        ExamSchedule, on_delete=models.CASCADE, related_name="evaluators"
+    )
+    faculty_user_id = models.UUIDField(db_index=True)
+    max_scripts = models.PositiveIntegerField(default=60)
+    assigned_scripts = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=16, default="ASSIGNED")
+
+    class Meta:
+        db_table = "exam_evaluator_assignment"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "exam_schedule", "faculty_user_id"],
+                name="uq_exam_eval_inst_sched_fac",
+            )
+        ]
+
+
+class AnswerSheetBundle(TenantScopedModel):
+    """Anonymous coded answer script bundle tracking through evaluation."""
+
+    class Status(models.TextChoices):
+        COLLECTED = "COLLECTED", "Collected"
+        ASSIGNED = "ASSIGNED", "Assigned"
+        EVALUATED = "EVALUATED", "Evaluated"
+        VERIFIED = "VERIFIED", "Verified"
+
+    exam_schedule = models.ForeignKey(
+        ExamSchedule, on_delete=models.CASCADE, related_name="answer_bundles"
+    )
+    bundle_code = models.CharField(max_length=64)
+    anonymous_code_prefix = models.CharField(max_length=32, blank=True, default="")
+    script_count = models.PositiveIntegerField(default=0)
+    evaluator_user_id = models.UUIDField(null=True, blank=True, db_index=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.COLLECTED)
+
+    class Meta:
+        db_table = "exam_answer_sheet_bundle"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "bundle_code"], name="uq_exam_bundle_inst_code"
+            )
+        ]

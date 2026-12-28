@@ -91,3 +91,45 @@ class PhdScholar(TenantScopedModel):
                 fields=["institution", "registration_number"], name="uq_res_phd_inst_reg"
             )
         ]
+
+
+class ResearchProject(TenantScopedModel):
+    """Institutional or sponsored research project (distinct from funding grant)."""
+
+    class Status(models.TextChoices):
+        PROPOSED = "PROPOSED", "Proposed"
+        ACTIVE = "ACTIVE", "Active"
+        COMPLETED = "COMPLETED", "Completed"
+
+    project_code = models.CharField(max_length=64)
+    title = models.CharField(max_length=255)
+    department_id = models.UUIDField(null=True, blank=True)
+    principal_investigator_id = models.UUIDField(db_index=True)
+    grant = models.ForeignKey(
+        ResearchGrant, on_delete=models.SET_NULL, null=True, blank=True, related_name="projects"
+    )
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+
+    class Meta:
+        db_table = "res_project"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "project_code"], name="uq_res_proj_inst_code"
+            )
+        ]
+
+
+class ResearchEvent(TenantScopedModel):
+    """Conference, seminar, or research workshop hosted or attended."""
+
+    title = models.CharField(max_length=255)
+    event_type = models.CharField(max_length=32, default="CONFERENCE")
+    event_date = models.DateField()
+    venue = models.CharField(max_length=255, blank=True, default="")
+    organizer_user_id = models.UUIDField(null=True, blank=True)
+    participant_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "res_event"

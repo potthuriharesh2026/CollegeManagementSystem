@@ -277,3 +277,16 @@ class ExitRequest(TenantScopedModel):
 
     class Meta:
         db_table = "hr_exit_request"
+
+
+class EmployeeDocument(TenantScopedModel):
+    """Typed employee document link pointing to controlled system.Document storage."""
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="documents")
+    document_id = models.UUIDField()
+    document_type = models.CharField(max_length=64)
+    verified = models.BooleanField(default=False)
+    verified_by_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        db_table = "hr_employee_document"

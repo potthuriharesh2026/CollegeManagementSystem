@@ -249,3 +249,48 @@ class BankReconciliation(TenantScopedModel):
 
     class Meta:
         db_table = "finance_bank_reconciliation"
+
+
+class Vendor(TenantScopedModel):
+    """Registered supplier/vendor for institutional accounts payable."""
+
+    code = models.CharField(max_length=32)
+    name = models.CharField(max_length=255)
+    tax_id = models.CharField(max_length=64, blank=True, default="")
+    contact_email = models.EmailField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "finance_vendor"
+        constraints = [
+            models.UniqueConstraint(fields=["institution", "code"], name="uq_fin_vendor_inst_code")
+        ]
+
+
+class VendorBill(TenantScopedModel):
+    """Accounts payable invoice received from a vendor."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        PAID = "PAID", "Paid"
+        REJECTED = "REJECTED", "Rejected"
+
+    vendor = models.ForeignKey(Vendor, on_delete=models.PROTECT, related_name="bills")
+    bill_number = models.CharField(max_length=64)
+    bill_date = models.DateField()
+    due_date = models.DateField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    description = models.CharField(max_length=255, blank=True, default="")
+    po_id = models.UUIDField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "finance_vendor_bill"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "vendor", "bill_number"],
+                name="uq_fin_vbill_inst_vendor_num",
+            )
+        ]

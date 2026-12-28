@@ -164,7 +164,7 @@ def test_outbox_enqueue_and_relay_success_and_retry() -> None:
         aggregate_id=agg_id,
         payload={"hello": "world"},
     )
-    count = relay_pending_outbox_events()
+    count = relay_pending_outbox_events(institution_id=inst_id)
     event.refresh_from_db()
     assert count == 1
     assert received == [agg_id]

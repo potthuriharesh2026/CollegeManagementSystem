@@ -4,6 +4,7 @@ from apps.system.models.governance import (
     ApprovalWorkflow,
     AuditLog,
     BackupJob,
+    DashboardConfig,
     Document,
     DpdpConsent,
     DpdpDataRequest,
@@ -17,7 +18,7 @@ from apps.system.models.identity import (
     UserMfaSecret,
     UserSession,
 )
-from apps.system.models.org import Campus, Department
+from apps.system.models.org import Campus, Department, School
 from apps.system.models.rbac import Permission, Role, RolePermission, UserRoleAssignment
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "BackupJob",
     "Campus",
     "Department",
+    "DashboardConfig",
     "Document",
     "DpdpConsent",
     "DpdpDataRequest",
@@ -37,6 +39,7 @@ __all__ = [
     "Permission",
     "Role",
     "RolePermission",
+    "School",
     "User",
     "UserManager",
     "UserMfaSecret",

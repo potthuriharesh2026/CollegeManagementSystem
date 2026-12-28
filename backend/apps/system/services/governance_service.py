@@ -569,28 +569,71 @@ def _to_backup_out(job: BackupJob) -> BackupJobOut:
 
 
 def execute_backup_job_sync(institution_id: UUID, job_id: UUID) -> BackupJob:
-    """Execute a tenant backup/export job and upload manifest to object storage."""
+    """Execute a real compressed logical tenant backup archive and upload to object storage."""
+    import gzip
+
+    from apps.admission.models import StudentRecord
+    from apps.finance.models import FeeInvoice
+    from apps.hr.models import Employee
+
     with tenant_atomic(institution_id):
         job = BackupJob.objects.select_for_update().get(institution_id=institution_id, id=job_id)
         job.status = BackupJob.Status.RUNNING
         job.started_at = timezone.now()
         job.save(update_fields=["status", "started_at", "updated_at"])
 
+        students = list(
+            StudentRecord.objects.filter(institution_id=institution_id).values(
+                "id", "admission_number", "full_name", "email", "status"
+            )
+        )
+        employees = list(
+            Employee.objects.filter(institution_id=institution_id).values(
+                "id", "employee_code", "full_name", "email", "status"
+            )
+        )
+        invoices = list(
+            FeeInvoice.objects.filter(institution_id=institution_id).values(
+                "id", "invoice_number", "student_user_id", "total_amount", "paid_amount", "status"
+            )
+        )
+        documents = list(
+            Document.objects.filter(institution_id=institution_id, is_deleted=False).values(
+                "id", "original_filename", "object_key", "sha256_hex", "size_bytes"
+            )
+        )
+        audit_logs = list(
+            AuditLog.objects.filter(institution_id=institution_id)
+            .order_by("-created_at")[:5000]
+            .values("id", "action", "resource_type", "resource_id", "actor_email", "created_at")
+        )
         export_payload = {
             "institution_id": str(institution_id),
             "backup_job_id": str(job.id),
             "backup_type": job.backup_type,
             "generated_at": timezone.now().isoformat(),
             "counts": {
-                "documents": Document.objects.filter(
-                    institution_id=institution_id, is_deleted=False
-                ).count(),
-                "audit_logs": AuditLog.objects.filter(institution_id=institution_id).count(),
+                "students": len(students),
+                "employees": len(employees),
+                "invoices": len(invoices),
+                "documents": len(documents),
+                "audit_logs": len(audit_logs),
+            },
+            "data": {
+                "students": students,
+                "employees": employees,
+                "invoices": invoices,
+                "documents": documents,
+                "audit_logs": audit_logs,
             },
         }
-        raw_bytes = json.dumps(export_payload, sort_keys=True).encode("utf-8")
-        key = f"tenants/{institution_id}/backups/{job.id}.json"
-        get_storage_backend().put_bytes(key=key, data=raw_bytes, content_type="application/json")
+        raw_bytes = gzip.compress(
+            json.dumps(export_payload, sort_keys=True, default=str).encode("utf-8")
+        )
+        key = f"tenants/{institution_id}/backups/{job.id}.json.gz"
+        get_storage_backend().put_bytes(
+            key=key, data=raw_bytes, content_type="application/gzip"
+        )
         job.storage_key = key
         job.checksum_sha256 = compute_sha256(raw_bytes)
         job.size_bytes = len(raw_bytes)

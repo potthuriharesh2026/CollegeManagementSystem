@@ -112,13 +112,18 @@ class SmtpEmailAdapter:
 class WebhookChannelAdapter:
     """HTTP webhook delivery adapter for external SMS / WhatsApp / FCM gateways."""
 
-    def __init__(self, provider_name: str, env_var: str) -> None:
+    def __init__(self, provider_name: str, env_var: str, auth_env_var: str = "") -> None:
         self.provider_name = provider_name
         self.env_var = env_var
+        self.auth_env_var = auth_env_var
 
     def send(
         self, *, recipient: str, subject: str, body: str, metadata: dict[str, Any]
     ) -> DeliveryResult:
+        import hashlib
+        import hmac
+        import json
+
         endpoint = os.environ.get(self.env_var, "").strip()
         if not endpoint:
             return DeliveryResult(
@@ -133,7 +138,17 @@ class WebhookChannelAdapter:
                 "body": body,
                 "metadata": metadata,
             }
-            resp = httpx.post(endpoint, json=payload, timeout=10.0)
+            raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            headers = {"Content-Type": "application/json"}
+            auth_token = os.environ.get(self.auth_env_var, "").strip() if self.auth_env_var else ""
+            if auth_token:
+                headers["Authorization"] = f"Bearer {auth_token}"
+            signing_secret = os.environ.get("COMMUNICATION_WEBHOOK_SECRET", "").strip()
+            if signing_secret:
+                headers["X-Webhook-Signature"] = hmac.new(
+                    signing_secret.encode("utf-8"), raw, hashlib.sha256
+                ).hexdigest()
+            resp = httpx.post(endpoint, content=raw, headers=headers, timeout=10.0)
             resp.raise_for_status()
             return DeliveryResult(
                 success=True,
@@ -143,6 +158,22 @@ class WebhookChannelAdapter:
             )
         except Exception as exc:
             return DeliveryResult(success=False, provider=self.provider_name, error=str(exc)[:255])
+
+
+class InAppLiveAdapter:
+    """No-op live adapter because IN_APP notifications are persisted directly in PostgreSQL."""
+
+    provider_name = "in-app-db"
+
+    def send(
+        self, *, recipient: str, subject: str, body: str, metadata: dict[str, Any]
+    ) -> DeliveryResult:
+        return DeliveryResult(
+            success=True,
+            provider=self.provider_name,
+            provider_message_id=f"in-app-{uuid.uuid4().hex[:12]}",
+            response_payload={"persisted": True},
+        )
 
 
 _ADAPTERS: dict[str, ChannelAdapter] = {
@@ -155,10 +186,12 @@ _ADAPTERS: dict[str, ChannelAdapter] = {
 
 _LIVE_ADAPTERS: dict[str, ChannelAdapter] = {
     "EMAIL": SmtpEmailAdapter(),
-    "SMS": WebhookChannelAdapter("sms-gateway", "SMS_WEBHOOK_URL"),
-    "WHATSAPP": WebhookChannelAdapter("whatsapp-cloud", "WHATSAPP_WEBHOOK_URL"),
-    "PUSH": WebhookChannelAdapter("fcm-push", "PUSH_WEBHOOK_URL"),
-    "IN_APP": RecordingChannelAdapter("in-app"),
+    "SMS": WebhookChannelAdapter("sms-gateway", "SMS_WEBHOOK_URL", "SMS_WEBHOOK_TOKEN"),
+    "WHATSAPP": WebhookChannelAdapter(
+        "whatsapp-cloud", "WHATSAPP_WEBHOOK_URL", "WHATSAPP_WEBHOOK_TOKEN"
+    ),
+    "PUSH": WebhookChannelAdapter("fcm-push", "PUSH_WEBHOOK_URL", "PUSH_WEBHOOK_TOKEN"),
+    "IN_APP": InAppLiveAdapter(),
 }
 
 

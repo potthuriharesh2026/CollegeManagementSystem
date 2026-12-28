@@ -41,11 +41,21 @@ class ConvocationEvent(TenantScopedModel):
 
 
 class DegreeCertificate(TenantScopedModel):
-    """Issued degree/provisional certificate with public verification hash."""
+    """Issued degree/provisional/migration/transfer/consolidated certificate."""
+
+    class CertificateType(models.TextChoices):
+        DEGREE = "DEGREE", "Degree Certificate"
+        PROVISIONAL = "PROVISIONAL", "Provisional Certificate"
+        MIGRATION = "MIGRATION", "Migration Certificate"
+        TRANSFER = "TRANSFER", "Transfer Certificate"
+        CONSOLIDATED_MARKSHEET = "CONSOLIDATED_MARKSHEET", "Consolidated Marksheet"
 
     student_user_id = models.UUIDField(db_index=True)
     convocation = models.ForeignKey(
         ConvocationEvent, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    certificate_type = models.CharField(
+        max_length=32, choices=CertificateType.choices, default=CertificateType.DEGREE
     )
     certificate_number = models.CharField(max_length=64)
     verification_code = models.CharField(max_length=64, unique=True)
@@ -54,6 +64,7 @@ class DegreeCertificate(TenantScopedModel):
     award_class = models.CharField(max_length=64, default="First Class with Distinction")
     issued_at = models.DateTimeField(auto_now_add=True)
     revoked = models.BooleanField(default=False)
+    superseded_by_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         db_table = "grad_certificate"
@@ -62,3 +73,57 @@ class DegreeCertificate(TenantScopedModel):
                 fields=["institution", "certificate_number"], name="uq_grad_cert_inst_num"
             )
         ]
+
+
+class GraduationApplication(TenantScopedModel):
+    """Student-initiated graduation application checking eligibility and clearances."""
+
+    class Status(models.TextChoices):
+        SUBMITTED = "SUBMITTED", "Submitted"
+        UNDER_REVIEW = "UNDER_REVIEW", "Under Review"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    student_user_id = models.UUIDField(db_index=True)
+    programme_id = models.UUIDField(db_index=True)
+    credit_check_passed = models.BooleanField(default=False)
+    clearance_passed = models.BooleanField(default=False)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.SUBMITTED)
+    remarks = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "grad_application"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "student_user_id", "programme_id"],
+                name="uq_grad_app_inst_stu_prog",
+            )
+        ]
+
+
+class CertificateReissueRequest(TenantScopedModel):
+    """Duplicate/reissue certificate workflow after loss or correction."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        ISSUED = "ISSUED", "Issued"
+        REJECTED = "REJECTED", "Rejected"
+
+    original_certificate = models.ForeignKey(
+        DegreeCertificate, on_delete=models.PROTECT, related_name="reissue_requests"
+    )
+    student_user_id = models.UUIDField(db_index=True)
+    reason = models.TextField()
+    fee_cleared = models.BooleanField(default=False)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    reissued_certificate = models.ForeignKey(
+        DegreeCertificate,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "grad_certificate_reissue"
