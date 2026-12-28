@@ -104,6 +104,7 @@ INSTALLED_APPS = [
     "apps.graduation",
     "apps.alumni",
     "apps.accreditation",
+    "apps.portal",
 ]
 
 MIDDLEWARE = [
@@ -165,6 +166,14 @@ BOLT_ALLOWED_HOSTS = ALLOWED_HOSTS
 # Strict CORS
 CORS_ALLOWED_ORIGINS = _env_list("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = [
+    "Authorization",
+    "Content-Type",
+    "Idempotency-Key",
+    "X-API-Key",
+    "X-Request-ID",
+]
 
 # Redis & Celery
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")

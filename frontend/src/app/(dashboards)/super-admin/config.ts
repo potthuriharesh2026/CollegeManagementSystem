@@ -20,6 +20,7 @@ export const MODULES = [
   "System Health and Monitoring",
   "Integration Management",
   "Security Management",
+  "System Governance & Compliance",
   "Reports and System Analytics",
 ];
 

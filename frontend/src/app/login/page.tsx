@@ -35,6 +35,51 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [showDemos, setShowDemos] = useState(false);
+  const [showReset, setShowReset] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [resetNewPw, setResetNewPw] = useState("");
+  const [resetMsg, setResetMsg] = useState("");
+  const [resetErr, setResetErr] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+
+  async function handleResetRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setResetBusy(true);
+    setResetErr("");
+    setResetMsg("");
+    try {
+      const res = await boltFetch<{ detail?: string; message?: string; dev_token?: string }>(
+        "/api/v1/auth/password/reset-request",
+        { method: "POST", body: JSON.stringify({ email: resetEmail.trim() }) }
+      );
+      setResetMsg(res.message || res.detail || "If the email exists, a reset token has been generated.");
+    } catch (err) {
+      setResetErr(err instanceof Error ? err.message : "Failed to request password reset.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function handleResetConfirm(e: React.FormEvent) {
+    e.preventDefault();
+    setResetBusy(true);
+    setResetErr("");
+    setResetMsg("");
+    try {
+      await boltFetch("/api/v1/auth/password/reset-confirm", {
+        method: "POST",
+        body: JSON.stringify({ token: resetToken.trim(), new_password: resetNewPw }),
+      });
+      setResetMsg("Password reset succeeded. You may now sign in with your new password.");
+      setResetToken("");
+      setResetNewPw("");
+    } catch (err) {
+      setResetErr(err instanceof Error ? err.message : "Failed to confirm password reset.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -164,6 +209,19 @@ export default function LoginPage() {
 
             <div className="row" style={{ fontSize: 12.5 }}>
               <span className="text-muted">Role-scoped routing enforced</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ border: "none", padding: 0, cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "var(--color-accent)" }}
+                onClick={() => {
+                  setResetEmail(email);
+                  setResetErr("");
+                  setResetMsg("");
+                  setShowReset(true);
+                }}
+              >
+                Forgot password?
+              </button>
             </div>
 
             <button type="submit" className="btn btn-primary" style={{ width: "100%", height: 40 }} disabled={busy}>
@@ -183,6 +241,53 @@ export default function LoginPage() {
           </form>
         </div>
       </main>
+
+      <Modal open={showReset} title="Reset Account Password" onClose={() => setShowReset(false)}>
+        <div className="stack" style={{ gap: 14 }}>
+          {resetErr && <div className="alert alert-err">{resetErr}</div>}
+          {resetMsg && <div className="alert alert-ok">{resetMsg}</div>}
+          <form onSubmit={handleResetRequest} className="stack">
+            <div className="field">
+              <label>Account Email</label>
+              <input
+                type="email"
+                value={resetEmail}
+                onChange={(e) => setResetEmail(e.target.value)}
+                placeholder="name@cms.edu"
+                required
+              />
+            </div>
+            <button type="submit" className="btn btn-outline" disabled={resetBusy}>
+              {resetBusy ? "Sending..." : "Request Reset Token"}
+            </button>
+          </form>
+          <form onSubmit={handleResetConfirm} className="stack" style={{ paddingTop: 10, borderTop: "1px solid var(--color-border)" }}>
+            <div className="field">
+              <label>Reset Token</label>
+              <input
+                type="text"
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="Paste token"
+                required
+              />
+            </div>
+            <div className="field">
+              <label>New Password</label>
+              <input
+                type="password"
+                value={resetNewPw}
+                onChange={(e) => setResetNewPw(e.target.value)}
+                minLength={6}
+                required
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={resetBusy}>
+              {resetBusy ? "Updating..." : "Confirm Password Reset"}
+            </button>
+          </form>
+        </div>
+      </Modal>
 
       {SHOW_DEMO_CREDENTIALS && (
       <Modal open={showDemos} title="Demo Credentials (All 12 Roles)" onClose={() => setShowDemos(false)}>

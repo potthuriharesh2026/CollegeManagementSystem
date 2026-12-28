@@ -16,6 +16,10 @@ export const MODULES = [
   "Leave Requests and Status",
   "Notifications",
   "Communication and Enquiries",
+  "Counselling & Mentoring",
+  "Welfare & Grievances",
+  "Alumni & Career Drives",
+  "Account Security & MFA",
   "Reports",
 ];
 

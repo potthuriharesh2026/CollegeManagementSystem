@@ -23,6 +23,7 @@ from apps.finance.api import finance_router
 from apps.graduation.api import grad_router
 from apps.hr.api import hr_router
 from apps.placement.api import placement_router
+from apps.portal.api import portal_router
 from apps.research.api import research_router
 from apps.student_dev.api import sdev_router
 from apps.system.api import system_routers
@@ -145,3 +146,4 @@ api.include_router(research_router)
 api.include_router(grad_router)
 api.include_router(alumni_router)
 api.include_router(accred_router)
+api.include_router(portal_router)

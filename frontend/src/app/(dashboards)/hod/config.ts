@@ -22,8 +22,11 @@ export const MODULES = [
   "Department Resources",
   "Laboratories",
   "Department Inventory",
+  "Research & Grants",
+  "HR & Recruitment",
   "Student Requests",
   "NAAC Data and Evidence",
+  "Account Security & MFA",
   "Department Reports",
   "Department Notifications",
 ];

@@ -15,6 +15,7 @@ PUBLIC_OPERATIONS: frozenset[str] = frozenset(
         "/api/v1/auth/refresh",
         "/api/v1/auth/password/reset-request",
         "/api/v1/auth/password/reset-confirm",
+        "/api/auth/login",
     }
 )
 

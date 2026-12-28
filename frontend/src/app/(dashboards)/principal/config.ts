@@ -19,6 +19,12 @@ export const MODULES = [
   "Institutional Events",
   "Reports and Analytics",
   "NAAC / Accreditation Overview",
+  "HR & Recruitment",
+  "Placement Governance",
+  "Research & Innovation",
+  "Alumni & Donations",
+  "Student Welfare & Anti-Ragging",
+  "Account Security & MFA",
   "Audit and Activity Monitoring",
 ];
 

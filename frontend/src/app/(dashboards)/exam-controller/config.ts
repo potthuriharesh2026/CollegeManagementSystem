@@ -2,6 +2,9 @@ import type { DashboardAction } from "@/components/layout/DashboardShell";
 
 export const MODULES = [
   "Examination Overview",
+  "Examination API Operations",
+  "Transcripts & Verification",
+  "Graduation & Convocation",
   "Examination Calendar",
   "Examination Notifications",
   "Examination Sessions",
@@ -27,6 +30,7 @@ export const MODULES = [
   "Examination Malpractice / Incident Records",
   "Examination Reports",
   "Examination Requests",
+  "Account Security & MFA",
   "Examination Audit History",
 ];
 

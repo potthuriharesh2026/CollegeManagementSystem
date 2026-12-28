@@ -191,12 +191,15 @@ def api_error_formatter(error: BoltError, request: Any) -> Response:
     elif extra is not None:
         body["extra"] = extra
 
+    from apps.core.logging import cors_headers_for_request
+
     headers = {
         "X-Request-ID": request_id,
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
         "Cache-Control": "no-store",
+        **cors_headers_for_request(request),
     }
     return Response(
         body,

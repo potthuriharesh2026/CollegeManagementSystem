@@ -13,6 +13,8 @@ export const MODULES = [
   "Department-wise Evidence",
   "Faculty and Student Data",
   "Research and Publication Data",
+  "Placement & Alumni Outcomes",
+  "Student Surveys & Feedback",
   "Extension Activities",
   "Institutional Best Practices",
   "Institutional Distinctiveness",
@@ -22,6 +24,7 @@ export const MODULES = [
   "Evidence Verification",
   "Reports and Analytics",
   "Submission Tracking",
+  "Account Security & MFA",
   "Audit History",
 ];
 

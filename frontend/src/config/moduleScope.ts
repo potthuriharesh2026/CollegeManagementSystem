@@ -315,9 +315,11 @@ export const NON_TEACHING_COMMON = [
   "Assigned Department",
   "My Tasks",
   "Attendance and Leave",
+  "Campus Facilities & Bookings",
   "Duty Schedule",
   "Notifications",
   "Requests and Complaints",
+  "Account Security & MFA",
   "Reports",
 ];
 

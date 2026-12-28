@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+from django.conf import settings
 from django_bolt import BaseMiddleware, Request, Response
 
 _request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
@@ -104,6 +105,10 @@ class RequestContextMiddleware(BaseMiddleware):
     async def process_request(self, request: Request) -> Response:
         from apps.core.errors import DomainError, translate_db_or_validation_error
 
+        cors_headers = cors_headers_for_request(request)
+        if request.method.upper() == "OPTIONS" and cors_headers:
+            return Response("", status_code=204, headers=cors_headers)
+
         incoming_id = request.headers.get("x-request-id") or request.headers.get("X-Request-ID")
         request_id = (
             incoming_id.strip()[:64] if incoming_id and incoming_id.strip() else str(uuid.uuid4())
@@ -153,7 +158,27 @@ class RequestContextMiddleware(BaseMiddleware):
         response.headers["X-Request-ID"] = request_id
         for header_name, header_value in SECURITY_HEADERS.items():
             response.headers.setdefault(header_name, header_value)
+        for header_name, header_value in cors_headers.items():
+            response.headers[header_name] = header_value
         return response
+
+
+def cors_headers_for_request(request: Any) -> dict[str, str]:
+    """Return explicit CORS response headers when request Origin is allowlisted."""
+    headers = getattr(request, "headers", None) or {}
+    origin = headers.get("origin") or headers.get("Origin") or ""
+    allowed_origins = set(getattr(settings, "CORS_ALLOWED_ORIGINS", []) or [])
+    if not origin or origin not in allowed_origins:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers": (
+            "Authorization, Content-Type, X-API-Key, X-Request-ID, Idempotency-Key"
+        ),
+        "Vary": "Origin",
+    }
 
 
 def _problem_response(

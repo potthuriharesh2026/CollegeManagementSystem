@@ -6,9 +6,11 @@ export const MODULES = [
   "Assigned Department",
   "My Tasks",
   "Attendance and Leave",
+  "Campus Facilities & Bookings",
   "Duty Schedule",
   "Notifications",
   "Requests and Complaints",
+  "Account Security & MFA",
   "Reports",
   // Transport In-charge modules (shown only when assigned)
   "Transport Overview",

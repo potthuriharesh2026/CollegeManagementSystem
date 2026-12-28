@@ -2,6 +2,9 @@ import type { DashboardAction } from "@/components/layout/DashboardShell";
 
 export const MODULES = [
   "Academic Overview",
+  "Academic Setup & Progression",
+  "Admissions & Enrolment Pipeline",
+  "Graduation & Convocation",
   "Academic Year Management",
   "Course Management",
   "Branch Management",
@@ -22,6 +25,7 @@ export const MODULES = [
   "Academic Progression",
   "Academic Requests",
   "Academic Notifications",
+  "Account Security & MFA",
   "Academic Reports",
 ];
 

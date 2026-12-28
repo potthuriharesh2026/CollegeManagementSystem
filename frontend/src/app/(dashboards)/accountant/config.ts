@@ -21,11 +21,13 @@ export const MODULES = [
   "Scholarships and Financial Adjustments",
   "Refund Management",
   "Reconciliation",
+  "Journals & Reconciliation",
   "Payroll",
   "Staff Salary Management",
   "Expenses",
   "Budget Management",
   "Vendor Payments",
+  "Account Security & MFA",
   "Financial Reports",
   "Financial Audit Logs",
 ];

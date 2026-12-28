@@ -56,7 +56,8 @@ export async function boltFetch<T>(path: string, init: RequestInit = {}): Promis
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    const errBody = data as { error?: string; detail?: string };
+    throw new Error(errBody.error || errBody.detail || `Request failed (${res.status})`);
   }
   if (data && typeof data === "object" && "error" in data && (data as { error?: string }).error) {
     throw new Error((data as { error: string }).error);

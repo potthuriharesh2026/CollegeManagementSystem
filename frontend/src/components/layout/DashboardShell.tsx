@@ -39,6 +39,8 @@ import ActionForm, { type DashboardAction } from "./ActionForm";
 import DataSections from "./DataSections";
 export type { ActionField, DashboardAction } from "./ActionForm";
 import ApprovalPanel from "@/components/shared/ApprovalPanel";
+import V1ResourceWorkspace from "@/components/shared/V1ResourceWorkspace";
+import { resolveV1ModuleSpec } from "@/config/v1Modules";
 import StudentOverview from "@/app/(dashboards)/student/components/StudentOverview";
 import StudentProfile from "@/app/(dashboards)/student/components/StudentProfile";
 import StudentAttendance from "@/app/(dashboards)/student/components/StudentAttendance";
@@ -376,6 +378,7 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
   const rowFilters = MODULE_ROW_FILTERS[role]?.[active];
   const visibleActions = actions.filter((a) => !a.modules || a.modules.includes(active));
   const showApprovalPanel = (REQUEST_MODULES[role] || []).includes(active);
+  const v1Spec = resolveV1ModuleSpec(role, active);
   const moduleDescription = `${active} module of the ${roleLabel} dashboard. This page shows only records and actions for this module.`;
   const moduleScopedData = data
     ? sectionKeys
@@ -696,6 +699,24 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
                     <ActionForm key={a.id} action={a} onDone={(msg) => { setToast(msg); load(); }} />
                   ))}
                   <WeeklyTimetable data={data} subtitle={`${title} · ${active}`} />
+                </div>
+              ) : v1Spec ? (
+                <div className="stack" style={{ gap: 16 }}>
+                  {visibleActions.length > 0 && (
+                    <div className="stack" style={{ gap: 12 }}>
+                      {visibleActions.map((a) => (
+                        <ActionForm key={a.id} action={a} onDone={(msg) => { setToast(msg); load(); }} />
+                      ))}
+                    </div>
+                  )}
+                  <V1ResourceWorkspace
+                    spec={v1Spec}
+                    search={search}
+                    onUpdated={(msg) => {
+                      setToast(msg);
+                      load();
+                    }}
+                  />
                 </div>
               ) : (
                 <>

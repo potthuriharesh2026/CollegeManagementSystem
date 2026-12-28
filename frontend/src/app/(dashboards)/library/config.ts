@@ -21,6 +21,8 @@ export const MODULES = [
   "Procurement",
   "Library Announcements",
   "No-Dues Management",
+  "Campus Facilities & Bookings",
+  "Account Security & MFA",
   "Library Reports",
 ];
 
