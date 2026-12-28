@@ -1,5 +1,5 @@
 import DashboardShell from "@/components/layout/DashboardShell";
-import { DASHBOARD_CONFIG } from "@/dashboards/hod/config";
+import { DASHBOARD_CONFIG } from "./config";
 
 export default function HodDashboardPage() {
   return <DashboardShell {...DASHBOARD_CONFIG} />;

@@ -8,7 +8,7 @@ export default function NotFound() {
         <p className="text-muted" style={{ marginBottom: 16 }}>
           This address does not match a dashboard or module.
         </p>
-        <Link href="/dashboards" className="btn btn-primary">Go to my dashboard</Link>
+        <Link href="/login" className="btn btn-primary">Go to login</Link>
       </div>
     </main>
   );
