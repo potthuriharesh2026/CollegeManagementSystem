@@ -11,43 +11,138 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "@/app/(dashboards)/faculty/components/FacultyShared";
 
 /* ─── 11. Student Enrollment ────────────────────────────────────────────── */
-export function StudentEnrollmentView({ data }: { data: FacultyRecord }) {
+export function StudentEnrollmentView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const admissions = asArray(data.admissions);
+  const students = asArray(data.students);
   const kpis = (data.kpis || {}) as FacultyRecord;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [rollNo, setRollNo] = useState("");
+  const [email, setEmail] = useState("");
+  const [semester, setSemester] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [csvInfo, setCsvInfo] = useState("");
 
-  function handleCsvPreview(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleEnroll(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch("/api/academic-admin/enrollments", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          roll_no: rollNo.trim() || undefined,
+          email: email.trim() || undefined,
+          semester: Number(semester),
+        }),
+      });
+      setOpen(false);
+      setName("");
+      setRollNo("");
+      setEmail("");
+      setCsvInfo("Student enrolled successfully.");
+      onUpdated("Student enrolled successfully.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to enroll student.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setCsvInfo(`Selected "${file.name}" (${Math.round(file.size / 1024)} KB) for validation preview only. Backend bulk-import endpoint is pending.`);
+    setBusy(true);
+    setErr("");
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const dataLines = lines[0]?.toLowerCase().includes("name") ? lines.slice(1) : lines;
+      const rows = dataLines.map((line) => {
+        const [colName = "", colRoll = "", colEmail = "", colSem = "1"] = line.split(",").map((c) => c.trim());
+        return {
+          name: colName,
+          roll_no: colRoll || undefined,
+          email: colEmail || undefined,
+          semester: Number(colSem) || 1,
+        };
+      }).filter((r) => r.name);
+      if (rows.length === 0) {
+        setErr("No valid student rows found in CSV (expected columns: name,roll_no,email,semester).");
+        return;
+      }
+      const res = await boltFetch<{ imported?: number }>("/api/academic-admin/enrollments/bulk-import", {
+        method: "POST",
+        body: JSON.stringify({ rows }),
+      });
+      const count = num(res.imported, rows.length);
+      setCsvInfo(`Imported ${count} student record(s) from "${file.name}".`);
+      onUpdated(`Bulk imported ${count} student record(s).`);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Bulk CSV import failed.");
+    } finally {
+      setBusy(false);
+      e.target.value = "";
+    }
   }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title="Student Enrollment"
-        subtitle="Program enrollment, pending admissions mapping, and bulk CSV/Excel preview"
-        badge="API Pending (Write)"
+        subtitle="Program enrollment, pending admissions mapping, and bulk CSV import"
         action={
-          <label className="btn btn-sm btn-outline" style={{ cursor: "pointer" }}>
-            <Upload size={13} /> Preview Bulk CSV
-            <input type="file" accept=".csv,.xlsx" hidden onChange={handleCsvPreview} />
-          </label>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="btn btn-sm btn-outline" style={{ cursor: "pointer" }}>
+              <Upload size={13} /> Bulk Import CSV
+              <input type="file" accept=".csv,.txt" hidden onChange={handleCsvUpload} disabled={busy} />
+            </label>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}>
+              <Plus size={13} /> Enroll Student
+            </button>
+          </div>
         }
       />
-      <PendingApiBanner endpoints={["POST /api/academic-admin/enrollments", "POST /api/academic-admin/enrollments/bulk-import"]} note="Admissions records load live from GET /api/academic-admin/dashboard." />
-      <InlineFeedback success={csvInfo} onClearSuccess={() => setCsvInfo("")} />
+      <InlineFeedback error={err} success={csvInfo} onClearError={() => setErr("")} onClearSuccess={() => setCsvInfo("")} />
 
       <div className="kpi-grid">
-        <KpiCard label="Enrolled Students" value={num(kpis.enrolled_students)} sub="Active institutional count" icon={<Users size={16} />} />
+        <KpiCard label="Enrolled Students" value={num(kpis.enrolled_students, students.length)} sub="Active institutional count" icon={<Users size={16} />} />
         <KpiCard label="Admissions Records" value={admissions.length} sub="Total entries" icon={<Users size={16} />} />
         <KpiCard label="Pending Mapping" value={num(kpis.pending_mappings)} sub="Awaiting confirmation" icon={<AlertTriangle size={16} />} tone={num(kpis.pending_mappings) > 0 ? "danger" : "success"} />
       </div>
+
+      <SectionCard title={`Enrolled Students (${students.length})`}>
+        {students.length === 0 ? <EmptyState title="No enrolled students" description="Use Enroll Student or Bulk Import CSV to add students." /> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Roll No</th><th>Name</th><th>Semester</th><th>Section</th><th>Batch</th></tr></thead>
+              <tbody>
+                {students.map((s) => (
+                  <tr key={str(s.id || s.roll_no)}>
+                    <td className="tabular"><strong>{str(s.roll_no)}</strong></td>
+                    <td>{str(s.name)}</td>
+                    <td className="tabular">Sem {num(s.semester, 1)}</td>
+                    <td>{str(s.section, "A")}</td>
+                    <td>{str(s.batch, "—")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
 
       <SectionCard title={`Enrollment & Admissions (${admissions.length})`}>
         {admissions.length === 0 ? <EmptyState title="No admission records" description="Pending and confirmed student admissions appear here." /> : (
@@ -68,22 +163,110 @@ export function StudentEnrollmentView({ data }: { data: FacultyRecord }) {
           </div>
         )}
       </SectionCard>
+
+      <Modal open={open} title="Enroll Student" onClose={() => setOpen(false)}>
+        <form onSubmit={handleEnroll} className="stack" style={{ gap: 12 }}>
+          <div className="field"><label htmlFor="enr-name">Full Name</label><input id="enr-name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Aarav Sharma" /></div>
+          <div className="grid-2">
+            <div className="field"><label htmlFor="enr-roll">Roll No (optional)</label><input id="enr-roll" value={rollNo} onChange={(e) => setRollNo(e.target.value)} placeholder="26CSE101" /></div>
+            <div className="field"><label htmlFor="enr-sem">Semester</label><input id="enr-sem" type="number" min={1} max={10} value={semester} onChange={(e) => setSemester(e.target.value)} required /></div>
+          </div>
+          <div className="field"><label htmlFor="enr-email">Email (optional)</label><input id="enr-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="student@cms.edu" /></div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Enrolling…" : "Enroll Student"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
 
 /* ─── 12. Student Academic Mapping ──────────────────────────────────────── */
-export function StudentAcademicMappingView({ data }: { data: FacultyRecord }) {
+export function StudentAcademicMappingView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const admissions = asArray(data.admissions);
+  const students = asArray(data.students);
   const batches = asArray(data.batches);
+  const [editing, setEditing] = useState<FacultyRecord | null>(null);
+  const [semester, setSemester] = useState("1");
+  const [section, setSection] = useState("A");
+  const [batch, setBatch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  function openEdit(s: FacultyRecord) {
+    setEditing(s);
+    setSemester(str(s.semester, "1"));
+    setSection(str(s.section, "A"));
+    setBatch(str(s.batch, ""));
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch(`/api/academic-admin/students/${str(editing.id)}/mapping`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          semester: Number(semester),
+          section: section.trim() || "A",
+          batch: batch.trim() || undefined,
+        }),
+      });
+      const label = str(editing.roll_no || editing.name);
+      setEditing(null);
+      setOk(`Updated academic placement for ${label}.`);
+      onUpdated(`Updated academic placement for ${label}.`);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to update student mapping.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Student Academic Mapping" subtitle="Course, branch, regulation, semester, section, and batch placement" badge="API Pending (Write)" />
-      <PendingApiBanner endpoints={["PATCH /api/academic-admin/students/{id}/mapping"]} note="Shows live admission mapping statuses; editing official student placement awaits the mapping API." />
+      <PageHeader title="Student Academic Mapping" subtitle="Course, branch, regulation, semester, section, and batch placement" />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <div className="kpi-grid">
+        <KpiCard label="Mapped Students" value={students.length} sub="Active placements" icon={<Users size={16} />} />
         <KpiCard label="Pending Mappings" value={admissions.filter((a) => str(a.status) !== "Confirmed").length} sub="Require verification" icon={<AlertTriangle size={16} />} />
         <KpiCard label="Active Batches" value={batches.length} sub="Available for assignment" icon={<Layers size={16} />} />
       </div>
+
+      <SectionCard title={`Student Placement Directory (${students.length})`}>
+        {students.length === 0 ? <EmptyState title="No student records" description="Enrolled students appear here for section & batch mapping." /> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Roll No</th><th>Student</th><th>Semester</th><th>Section</th><th>Batch</th><th>Action</th></tr></thead>
+              <tbody>
+                {students.map((s) => (
+                  <tr key={str(s.id || s.roll_no)}>
+                    <td className="tabular"><strong>{str(s.roll_no)}</strong></td>
+                    <td>{str(s.name)}</td>
+                    <td className="tabular">Sem {num(s.semester, 1)}</td>
+                    <td>{str(s.section, "A")}</td>
+                    <td>{str(s.batch, "—")}</td>
+                    <td>
+                      <button type="button" className="btn btn-sm" onClick={() => openEdit(s)}>Edit Mapping</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+
       <SectionCard title={`Mapping Queue (${admissions.length})`}>
         {admissions.length === 0 ? <EmptyState title="No mapping records" description="Student records awaiting mapping appear here." /> : (
           <div className="table-wrap">
@@ -103,6 +286,20 @@ export function StudentAcademicMappingView({ data }: { data: FacultyRecord }) {
           </div>
         )}
       </SectionCard>
+
+      <Modal open={Boolean(editing)} title={`Map Student — ${str(editing?.name || editing?.roll_no)}`} onClose={() => setEditing(null)}>
+        <form onSubmit={handleSave} className="stack" style={{ gap: 12 }}>
+          <div className="grid-2">
+            <div className="field"><label htmlFor="map-sem">Semester</label><input id="map-sem" type="number" min={1} max={10} value={semester} onChange={(e) => setSemester(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="map-sec">Section</label><input id="map-sec" value={section} onChange={(e) => setSection(e.target.value)} required /></div>
+          </div>
+          <div className="field"><label htmlFor="map-batch">Batch (optional)</label><input id="map-batch" value={batch} onChange={(e) => setBatch(e.target.value)} placeholder="2026-30" /></div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setEditing(null)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save Placement"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -119,18 +316,29 @@ export function FacultyAllocationView({
   const unassigned = asArray(data.unassigned_subjects);
   const allocations = asArray(data.allocations);
   const timetable = asArray(data.timetable);
+  const facultyList = asArray(data.faculty);
 
-  // Build real faculty ID options from live allocations/subjects (zero invented IDs)
+  // Build real faculty ID options from live faculty directory + allocations/subjects
   const facultyOptions = useMemo(() => {
-    const ids = new Set<string>();
-    allocations.forEach((a) => { if (a.faculty_id) ids.add(str(a.faculty_id)); });
-    subjects.forEach((s) => { if (s.faculty_id) ids.add(str(s.faculty_id)); });
-    return Array.from(ids);
-  }, [allocations, subjects]);
+    const map = new Map<string, string>();
+    facultyList.forEach((f) => {
+      const fid = str(f.id);
+      if (fid) map.set(fid, `${str(f.name, fid)} (${str(f.email, fid)})`);
+    });
+    allocations.forEach((a) => {
+      const fid = str(a.faculty_id);
+      if (fid && !map.has(fid)) map.set(fid, str(a.faculty, fid));
+    });
+    subjects.forEach((s) => {
+      const fid = str(s.faculty_id);
+      if (fid && !map.has(fid)) map.set(fid, fid);
+    });
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [facultyList, allocations, subjects]);
 
   const [open, setOpen] = useState(false);
   const [subjectCode, setSubjectCode] = useState(str(unassigned[0]?.code || subjects[0]?.code, ""));
-  const [facultyId, setFacultyId] = useState(str(facultyOptions[0], "USR-FAC-1"));
+  const [facultyId, setFacultyId] = useState(str(facultyOptions[0]?.id, "__custom__"));
   const [customFac, setCustomFac] = useState("");
   const [section, setSection] = useState("A");
   const [semester, setSemester] = useState("5");
@@ -230,7 +438,7 @@ export function FacultyAllocationView({
           <div className="field">
             <label htmlFor="al-fac">Faculty</label>
             <select id="al-fac" value={facultyId} onChange={(e) => setFacultyId(e.target.value)}>
-              {facultyOptions.map((fid) => <option key={fid} value={fid}>{fid}</option>)}
+              {facultyOptions.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
               <option value="__custom__">Enter another faculty ID...</option>
             </select>
           </div>
@@ -255,26 +463,98 @@ export function FacultyAllocationView({
 }
 
 /* ─── 14. Class & Section Management ────────────────────────────────────── */
-export function ClassSectionView({ data }: { data: FacultyRecord }) {
+export function ClassSectionView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const allocations = asArray(data.allocations);
   const timetable = asArray(data.timetable);
   const batches = asArray(data.batches);
-  const sections = Array.from(new Set([...allocations.map((a) => str(a.section, "A")), ...timetable.map((t) => str(t.section, "A"))]));
+  const apiSections = asArray(data.sections);
+  const [open, setOpen] = useState(false);
+  const [sectionName, setSectionName] = useState("");
+  const [semester, setSemester] = useState("1");
+  const [capacity, setCapacity] = useState("60");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  const sections = Array.from(
+    new Set([
+      ...apiSections.map((s) => str(s.section, "A")),
+      ...allocations.map((a) => str(a.section, "A")),
+      ...timetable.map((t) => str(t.section, "A")),
+    ])
+  ).sort();
+
+  async function handleAddSection(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      const code = sectionName.trim().toUpperCase();
+      await boltFetch("/api/academic-admin/sections", {
+        method: "POST",
+        body: JSON.stringify({
+          section: code,
+          semester: Number(semester),
+          capacity: Number(capacity),
+        }),
+      });
+      setOpen(false);
+      setSectionName("");
+      setOk(`Section ${code} created.`);
+      onUpdated(`Section ${code} created.`);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to create section.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Class and Section Management" subtitle="Active sections derived from allocations, timetables, and batches" badge="API Pending (Write)" />
-      <PendingApiBanner endpoints={["POST /api/academic-admin/sections"]} note="Section views aggregate live allocations, timetable slots, and batches." />
+      <PageHeader
+        title="Class and Section Management"
+        subtitle="Active sections across allocations, timetables, and student batches"
+        action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}><Plus size={13} /> Add Section</button>}
+      />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 14 }}>
-        {(sections.length ? sections : ["A"]).map((sec) => (
-          <SectionCard key={sec} title={`Section ${sec}`} subtitle={`${allocations.filter((a) => str(a.section, "A") === sec).length} subject allocation(s)`}>
-            <div className="kv-grid">
-              <div><div className="kv-key">Timetable Slots</div><div className="kv-val tabular">{timetable.filter((t) => str(t.section, "A") === sec).length}</div></div>
-              <div><div className="kv-key">Batches</div><div className="kv-val tabular">{batches.filter((b) => str(b.section, "A") === sec).length}</div></div>
-            </div>
-          </SectionCard>
-        ))}
+        {(sections.length ? sections : ["A"]).map((sec) => {
+          const secMeta = apiSections.find((s) => str(s.section) === sec);
+          return (
+            <SectionCard
+              key={sec}
+              title={`Section ${sec}`}
+              subtitle={`${allocations.filter((a) => str(a.section, "A") === sec).length} subject allocation(s)`}
+            >
+              <div className="kv-grid">
+                <div><div className="kv-key">Timetable Slots</div><div className="kv-val tabular">{timetable.filter((t) => str(t.section, "A") === sec).length}</div></div>
+                <div><div className="kv-key">Batches</div><div className="kv-val tabular">{batches.filter((b) => str(b.section, "A") === sec).length}</div></div>
+                {secMeta ? <div><div className="kv-key">Capacity</div><div className="kv-val tabular">{num(secMeta.capacity, 60)}</div></div> : null}
+              </div>
+            </SectionCard>
+          );
+        })}
       </div>
+
+      <Modal open={open} title="Add Class Section" onClose={() => setOpen(false)}>
+        <form onSubmit={handleAddSection} className="stack" style={{ gap: 12 }}>
+          <div className="grid-3">
+            <div className="field"><label htmlFor="sec-code">Section</label><input id="sec-code" value={sectionName} onChange={(e) => setSectionName(e.target.value)} required placeholder="C" maxLength={8} /></div>
+            <div className="field"><label htmlFor="sec-sem">Semester</label><input id="sec-sem" type="number" min={1} max={10} value={semester} onChange={(e) => setSemester(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="sec-cap">Capacity</label><input id="sec-cap" type="number" min={1} value={capacity} onChange={(e) => setCapacity(e.target.value)} required /></div>
+          </div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Create Section"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Bell, Calendar, ClipboardList, Plus, Send } from "lucide-react";
 import { boltFetch } from "@/services/apiClient";
 import WeeklyTimetable from "@/components/shared/WeeklyTimetable";
@@ -14,20 +14,91 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "@/app/(dashboards)/faculty/components/FacultyShared";
 
 /* ─── 17. Academic Calendar ─────────────────────────────────────────────── */
-export function AcademicCalendarView({ data }: { data: FacultyRecord }) {
+export function AcademicCalendarView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const cal = (data.academic_calendar || {}) as FacultyRecord;
   const holidays = asArray(cal.holidays);
   const nonWorking = asArray(cal.non_working_days);
+  const events = asArray(cal.events);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [eventType, setEventType] = useState("EXAM");
+  const [date, setDate] = useState("2026-11-15");
+  const [endDate, setEndDate] = useState("");
+  const [isWorkingDay, setIsWorkingDay] = useState(true);
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  async function handleAddEvent(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch("/api/academic-admin/calendar/events", {
+        method: "POST",
+        body: JSON.stringify({
+          title: title.trim(),
+          event_type: eventType,
+          start_date: date,
+          end_date: endDate || date,
+          is_working_day: isWorkingDay,
+          description: description.trim() || undefined,
+        }),
+      });
+      setOpen(false);
+      setTitle("");
+      setDescription("");
+      setOk("Calendar event saved.");
+      onUpdated("Calendar event saved.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to save calendar event.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePublish() {
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch("/api/academic-admin/calendar/publish", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setOk("Academic calendar published.");
+      onUpdated("Academic calendar published.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to publish calendar.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Academic Calendar" subtitle="Institutional working days, holidays, and examination windows" badge="API Pending (Write)" />
-      <PendingApiBanner endpoints={["POST /api/academic-admin/calendar/events", "POST /api/academic-admin/calendar/publish"]} note="Holidays and non-working days load read-only from GET /api/academic-admin/dashboard." />
+      <PageHeader
+        title="Academic Calendar"
+        subtitle="Institutional working days, holidays, and examination windows"
+        badge={cal.published ? "Published" : "Draft"}
+        action={
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={handlePublish}>Publish Calendar</button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}><Plus size={13} /> Add Event</button>
+          </div>
+        }
+      />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <div className="grid-2" style={{ alignItems: "start" }}>
         <SectionCard title={`Holidays (${holidays.length})`}>
           {holidays.length === 0 ? <EmptyState title="No holidays listed" description="Published institutional holidays appear here." /> : (
@@ -54,6 +125,55 @@ export function AcademicCalendarView({ data }: { data: FacultyRecord }) {
           )}
         </SectionCard>
       </div>
+
+      <SectionCard title={`Academic Events (${events.length})`}>
+        {events.length === 0 ? <EmptyState title="No calendar events yet" description="Add exam windows, holidays, or academic milestones." /> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Title</th><th>Type</th><th>Start</th><th>End</th><th>Working Day</th></tr></thead>
+              <tbody>
+                {events.map((ev, i) => (
+                  <tr key={str(ev.id, String(i))}>
+                    <td><strong>{str(ev.title)}</strong></td>
+                    <td><span className="pill info">{str(ev.event_type, "EVENT")}</span></td>
+                    <td className="tabular">{str(ev.start_date || ev.date)}</td>
+                    <td className="tabular">{str(ev.end_date || ev.start_date || ev.date)}</td>
+                    <td>{ev.is_working_day ? "Yes" : "No"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+
+      <Modal open={open} title="Add Calendar Event" onClose={() => setOpen(false)}>
+        <form onSubmit={handleAddEvent} className="stack" style={{ gap: 12 }}>
+          <div className="field"><label htmlFor="cal-title">Title</label><input id="cal-title" value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="End Semester Examinations" /></div>
+          <div className="grid-3">
+            <div className="field">
+              <label htmlFor="cal-type">Type</label>
+              <select id="cal-type" value={eventType} onChange={(e) => setEventType(e.target.value)}>
+                <option value="HOLIDAY">HOLIDAY</option>
+                <option value="EXAM">EXAM</option>
+                <option value="REGISTRATION">REGISTRATION</option>
+                <option value="EVENT">EVENT</option>
+              </select>
+            </div>
+            <div className="field"><label htmlFor="cal-start">Start Date</label><input id="cal-start" type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="cal-end">End Date</label><input id="cal-end" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></div>
+          </div>
+          <div className="field"><label htmlFor="cal-desc">Description</label><input id="cal-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional notes" /></div>
+          <label className="row" style={{ gap: 8, fontSize: 13 }}>
+            <input type="checkbox" checked={isWorkingDay} onChange={(e) => setIsWorkingDay(e.target.checked)} />
+            Counts as a working day
+          </label>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save Event"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -134,32 +254,203 @@ export function AcademicTimetableView({
 }
 
 /* ─── 19. Academic Progression ──────────────────────────────────────────── */
-export function AcademicProgressionView({ data }: { data: FacultyRecord }) {
+export function AcademicProgressionView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const kpis = (data.kpis || {}) as FacultyRecord;
+  const [candidates, setCandidates] = useState<FacultyRecord[]>([]);
+  const [history, setHistory] = useState<FacultyRecord[]>([]);
+  const [fromSem, setFromSem] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  async function loadProgression() {
+    try {
+      const res = await boltFetch<{ candidates?: FacultyRecord[]; history?: FacultyRecord[] }>("/api/academic-admin/progression");
+      setCandidates(asArray(res.candidates));
+      setHistory(asArray(res.history));
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to load progression queue.");
+    }
+  }
+
+  useEffect(() => {
+    void loadProgression();
+  }, []);
+
+  async function handlePromote(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<{ promoted?: number; promoted_count?: number }>("/api/academic-admin/progression/promote", {
+        method: "POST",
+        body: JSON.stringify({ from_semester: Number(fromSem) }),
+      });
+      const count = num(res.promoted ?? res.promoted_count, 0);
+      setOk(`Promoted ${count} eligible student(s) from Semester ${fromSem}.`);
+      onUpdated(`Promoted ${count} student(s) from Semester ${fromSem}.`);
+      await loadProgression();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Promotion failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Academic Progression" subtitle="Semester promotion eligibility driven strictly by officially published results" badge="API Pending" />
-      <PendingApiBanner endpoints={["GET /api/academic-admin/progression", "POST /api/academic-admin/progression/promote"]} note="Only Examination Controller publishes official results; Academic Admin promotes eligible students once the progression API is live." />
+      <PageHeader
+        title="Academic Progression"
+        subtitle="Semester promotion eligibility driven strictly by officially published results"
+        action={
+          <form onSubmit={handlePromote} className="row" style={{ gap: 8 }}>
+            <input type="number" min={1} max={9} value={fromSem} onChange={(e) => setFromSem(e.target.value)} style={{ width: 80 }} aria-label="From semester" />
+            <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
+              {busy ? "Promoting…" : "Promote Eligible"}
+            </button>
+          </form>
+        }
+      />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <div className="kpi-grid">
         <KpiCard label="Enrolled Students" value={num(kpis.enrolled_students)} sub="Eligible pool reference" />
-        <KpiCard label="Active Courses" value={num(kpis.courses)} sub="Across institution" />
+        <KpiCard label="Eligible Queue" value={candidates.length} sub="Ready for semester promotion" />
+        <KpiCard label="Progression History" value={history.length} sub="Recorded promotions" />
       </div>
-      <SectionCard title="Progression Queue">
-        <EmptyState title="Progression API pending" description="Published semester results from Examination Controller will populate promotion eligibility here." />
+
+      <SectionCard title={`Progression Queue (${candidates.length})`}>
+        {candidates.length === 0 ? (
+          <EmptyState title="No progression candidates" description="Students eligible for semester promotion appear here." />
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Roll No</th><th>Student</th><th>Current Sem</th><th>Next Sem</th><th>SGPA / CGPA</th><th>Eligibility</th></tr></thead>
+              <tbody>
+                {candidates.map((c, i) => (
+                  <tr key={str(c.id || c.student_user_id || c.roll_no, String(i))}>
+                    <td className="tabular"><strong>{str(c.roll_no)}</strong></td>
+                    <td>{str(c.name || c.student_name)}</td>
+                    <td className="tabular">Sem {num(c.current_semester)}</td>
+                    <td className="tabular">Sem {num(c.next_semester, num(c.current_semester) + 1)}</td>
+                    <td className="tabular">{str(c.sgpa, "—")} / {str(c.cgpa, "—")}</td>
+                    <td><StatusBadge value={c.eligible ? "Eligible" : "Hold"} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </SectionCard>
+
+      {history.length > 0 ? (
+        <SectionCard title={`Recent Progression Log (${history.length})`}>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Student ID</th><th>From → To</th><th>Outcome</th></tr></thead>
+              <tbody>
+                {history.map((h, i) => (
+                  <tr key={str(h.id, String(i))}>
+                    <td className="tabular">{str(h.student_name || h.roll_no || h.student_user_id)}</td>
+                    <td className="tabular">Sem {num(h.from_semester)} → Sem {num(h.to_semester)}</td>
+                    <td><StatusBadge value={str(h.outcome || h.decision, "PROMOTED")} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      ) : null}
     </div>
   );
 }
 
 /* ─── 20. Academic Requests ─────────────────────────────────────────────── */
-export function AcademicRequestsView({ data }: { data: FacultyRecord }) {
+export function AcademicRequestsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const admissions = asArray(data.admissions).filter((a) => str(a.status) !== "Confirmed");
   const unassigned = asArray(data.unassigned_subjects);
+  const [requests, setRequests] = useState<FacultyRecord[]>([]);
+  const [selected, setSelected] = useState<FacultyRecord | null>(null);
+  const [decision, setDecision] = useState("Approved");
+  const [remarks, setRemarks] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  async function loadRequests() {
+    try {
+      const res = await boltFetch<{ requests?: FacultyRecord[] }>("/api/academic-admin/requests");
+      setRequests(asArray(res.requests));
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to load academic requests.");
+    }
+  }
+
+  useEffect(() => {
+    void loadRequests();
+  }, []);
+
+  async function handleDecide(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch(`/api/academic-admin/requests/${str(selected.id)}/decide`, {
+        method: "POST",
+        body: JSON.stringify({ decision, remarks: remarks.trim() || "Reviewed by Academic Admin." }),
+      });
+      setSelected(null);
+      setRemarks("");
+      setOk(`Request ${decision.toLowerCase()}.`);
+      onUpdated(`Academic request ${decision.toLowerCase()}.`);
+      await loadRequests();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to process request.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Academic Requests" subtitle="Pending admission mappings, subject allocation gaps, and academic requests" badge="API Pending (Decide)" />
-      <PendingApiBanner endpoints={["GET /api/academic-admin/requests", "POST /api/academic-admin/requests/{id}/decide"]} note="Shows live pending mappings and unassigned subjects." />
+      <PageHeader title="Academic Requests" subtitle="Pending admission mappings, subject allocation gaps, and academic requests" />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
+
+      <SectionCard title={`Submitted Requests (${requests.length})`}>
+        {requests.length === 0 ? <EmptyState title="No academic requests" description="Student and faculty academic requests appear here." /> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Title</th><th>Requester</th><th>Type</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {requests.map((r) => (
+                  <tr key={str(r.id)}>
+                    <td><strong>{str(r.title || r.subject || r.id)}</strong></td>
+                    <td>{str(r.requester_name || r.student_id || "—")}</td>
+                    <td>{str(r.request_type || r.category, "Academic")}</td>
+                    <td><StatusBadge value={r.status || "Pending"} /></td>
+                    <td>
+                      <button type="button" className="btn btn-sm" onClick={() => setSelected(r)}>Review</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+
       <div className="grid-2" style={{ alignItems: "start" }}>
         <SectionCard title={`Pending Admissions (${admissions.length})`}>
           {admissions.length === 0 ? <EmptyState title="All admissions mapped" description="Zero pending admission records." /> : admissions.map((a) => (
@@ -178,6 +469,26 @@ export function AcademicRequestsView({ data }: { data: FacultyRecord }) {
           ))}
         </SectionCard>
       </div>
+
+      <Modal open={Boolean(selected)} title="Decide Academic Request" onClose={() => setSelected(null)}>
+        <form onSubmit={handleDecide} className="stack" style={{ gap: 12 }}>
+          <div className="field">
+            <label htmlFor="req-dec">Decision</label>
+            <select id="req-dec" value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="Approved">Approve</option>
+              <option value="Rejected">Reject</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="req-rem">Remarks</label>
+            <input id="req-rem" value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Decision rationale" />
+          </div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Submit Decision"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

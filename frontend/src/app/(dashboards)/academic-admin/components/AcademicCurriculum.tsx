@@ -11,7 +11,6 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "@/app/(dashboards)/faculty/components/FacultyShared";
 
@@ -166,10 +165,25 @@ export function SubjectManagementView({
 }
 
 /* ─── 8. Curriculum Management ──────────────────────────────────────────── */
-export function CurriculumManagementView({ data }: { data: FacultyRecord }) {
+export function CurriculumManagementView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const subjects = asArray(data.subjects);
   const courses = asArray(data.courses);
+  const curriculum = asArray(data.curriculum);
   const [courseFilter, setCourseFilter] = useState("All");
+  const [open, setOpen] = useState(false);
+  const [subjectCode, setSubjectCode] = useState(str(subjects[0]?.code, ""));
+  const [semester, setSemester] = useState("1");
+  const [isMandatory, setIsMandatory] = useState(true);
+  const [electiveGroup, setElectiveGroup] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
 
   const semGroups = useMemo(() => {
     const map = new Map<number, FacultyRecord[]>();
@@ -180,16 +194,93 @@ export function CurriculumManagementView({ data }: { data: FacultyRecord }) {
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [subjects]);
 
+  async function handleMap(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch("/api/academic-admin/curriculum", {
+        method: "POST",
+        body: JSON.stringify({
+          subject_code: subjectCode,
+          semester: Number(semester),
+          is_mandatory: isMandatory,
+          elective_group: electiveGroup.trim() || undefined,
+        }),
+      });
+      setOpen(false);
+      setElectiveGroup("");
+      setOk("Curriculum course mapped.");
+      onUpdated("Curriculum course mapped.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to map curriculum course.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleMandatory(c: FacultyRecord) {
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch(`/api/academic-admin/curriculum/${str(c.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_mandatory: !c.is_mandatory }),
+      });
+      setOk(`Curriculum item ${str(c.subject_code)} updated.`);
+      onUpdated(`Updated mandatory flag for ${str(c.subject_code)}.`);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to update curriculum item.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Curriculum Management" subtitle="Hierarchical semester-wise curriculum structure" badge="API Pending (Versioning)" />
-      <PendingApiBanner endpoints={["POST /api/academic-admin/curriculum", "PATCH /api/academic-admin/curriculum/{id}"]} note="Displays live subjects grouped by semester; curriculum versioning awaits backend support." />
+      <PageHeader
+        title="Curriculum Management"
+        subtitle="Hierarchical semester-wise curriculum structure"
+        action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)}><Plus size={13} /> Map Course</button>}
+      />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <div className="row" style={{ gap: 8 }}>
         <select value={courseFilter} onChange={(e) => setCourseFilter(e.target.value)}>
           <option value="All">All Courses ({courses.length})</option>
           {courses.map((c) => <option key={str(c.id)} value={str(c.id)}>{str(c.course)} — {str(c.branch)} ({str(c.regulation)})</option>)}
         </select>
       </div>
+
+      <SectionCard title={`Mapped Curriculum Entries (${curriculum.length})`}>
+        {curriculum.length === 0 ? (
+          <EmptyState title="No explicit curriculum entries" description="Map subjects into semesters and elective pools using Map Course." />
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Subject</th><th>Name</th><th>Semester</th><th>Mandatory</th><th>Elective Group</th><th>Action</th></tr></thead>
+              <tbody>
+                {curriculum.map((c, i) => (
+                  <tr key={str(c.id, String(i))}>
+                    <td className="tabular"><strong>{str(c.subject_code)}</strong></td>
+                    <td>{str(c.subject_name)}</td>
+                    <td className="tabular">Sem {num(c.semester)}</td>
+                    <td><StatusBadge value={c.is_mandatory ? "Mandatory" : "Elective"} /></td>
+                    <td>{str(c.elective_group, "—")}</td>
+                    <td>
+                      {c.id ? (
+                        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => toggleMandatory(c)}>
+                          Toggle Mandatory
+                        </button>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
+
       {semGroups.length === 0 ? <SectionCard title="Curriculum"><EmptyState title="No curriculum items" description="Add subjects to build the semester curriculum." /></SectionCard> : semGroups.map(([sem, subs]) => (
         <SectionCard key={sem} title={`Semester ${sem}`} subtitle={`${subs.length} subject(s) · ${subs.reduce((sum, s) => sum + num(s.credits), 0)} credits`}>
           <div className="table-wrap">
@@ -210,6 +301,29 @@ export function CurriculumManagementView({ data }: { data: FacultyRecord }) {
           </div>
         </SectionCard>
       ))}
+
+      <Modal open={open} title="Map Course to Curriculum" onClose={() => setOpen(false)}>
+        <form onSubmit={handleMap} className="stack" style={{ gap: 12 }}>
+          <div className="field">
+            <label htmlFor="cur-sub">Subject</label>
+            <select id="cur-sub" value={subjectCode} onChange={(e) => setSubjectCode(e.target.value)} required>
+              {subjects.map((s) => <option key={str(s.code)} value={str(s.code)}>{str(s.code)} — {str(s.name)}</option>)}
+            </select>
+          </div>
+          <div className="grid-2">
+            <div className="field"><label htmlFor="cur-sem">Semester</label><input id="cur-sem" type="number" min={1} max={10} value={semester} onChange={(e) => setSemester(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="cur-eg">Elective Group (optional)</label><input id="cur-eg" value={electiveGroup} onChange={(e) => setElectiveGroup(e.target.value)} placeholder="PE-I" /></div>
+          </div>
+          <label className="row" style={{ gap: 8, fontSize: 13 }}>
+            <input type="checkbox" checked={isMandatory} onChange={(e) => setIsMandatory(e.target.checked)} />
+            Mandatory course
+          </label>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Save Mapping"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -254,27 +368,99 @@ export function CreditStructureView({ data }: { data: FacultyRecord }) {
 }
 
 /* ─── 16. Elective Management ───────────────────────────────────────────── */
-export function ElectiveManagementView({ data }: { data: FacultyRecord }) {
+export function ElectiveManagementView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated: (msg: string) => void;
+}) {
   const electives = asArray(data.electives);
-  const electiveSubjects = asArray(data.subjects).filter((s) => str(s.type).toLowerCase().includes("elect"));
+  const subjects = asArray(data.subjects);
+  const electiveSubjects = subjects.filter((s) => str(s.type).toLowerCase().includes("elect"));
+  const [openCreate, setOpenCreate] = useState(false);
+  const [allocGroupId, setAllocGroupId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [semester, setSemester] = useState("5");
+  const [minCourses, setMinCourses] = useState("1");
+  const [maxCourses, setMaxCourses] = useState("2");
+  const [subjectCode, setSubjectCode] = useState(str(electiveSubjects[0]?.code || subjects[0]?.code, ""));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch("/api/academic-admin/electives", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          semester: Number(semester),
+          min_courses: Number(minCourses),
+          max_courses: Number(maxCourses),
+        }),
+      });
+      setOpenCreate(false);
+      setName("");
+      setOk("Elective group created.");
+      onUpdated("Elective group created.");
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to create elective group.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAllocate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!allocGroupId) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await boltFetch(`/api/academic-admin/electives/${allocGroupId}/allocate`, {
+        method: "POST",
+        body: JSON.stringify({ subject_code: subjectCode }),
+      });
+      setAllocGroupId(null);
+      setOk(`Allocated ${subjectCode} to elective group.`);
+      onUpdated(`Allocated ${subjectCode} to elective group.`);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Failed to allocate elective subject.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Elective Management" subtitle="Elective groups, eligible subjects, and student selection windows" badge="API Pending (Write)" />
-      <PendingApiBanner endpoints={["POST /api/academic-admin/electives", "POST /api/academic-admin/electives/{id}/allocate"]} note="Configured electives load read-only from GET /api/academic-admin/dashboard." />
+      <PageHeader
+        title="Elective Management"
+        subtitle="Elective groups, eligible subjects, and student selection windows"
+        action={<button type="button" className="btn btn-sm btn-primary" onClick={() => setOpenCreate(true)}><Plus size={13} /> New Elective Group</button>}
+      />
+      <InlineFeedback error={err} success={ok} onClearError={() => setErr("")} onClearSuccess={() => setOk("")} />
       <SectionCard title={`Elective Groups (${electives.length})`}>
-        {electives.length === 0 ? <EmptyState title="No elective groups configured" description="Use elective subjects listed below once elective group CRUD APIs are available." /> : (
+        {electives.length === 0 ? <EmptyState title="No elective groups configured" description="Create an elective group and allocate elective subjects to it." /> : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>Group</th><th>Semester</th><th>Capacity</th><th>Status</th></tr></thead>
+              <thead><tr><th>Group</th><th>Semester</th><th>Min / Max</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {electives.map((el, i) => (
                   <tr key={str(el.id, String(i))}>
-                    <td className="tabular">{str(el.id)}</td>
                     <td><strong>{str(el.name || el.title)}</strong></td>
                     <td className="tabular">Sem {str(el.semester)}</td>
-                    <td className="tabular">{str(el.capacity)}</td>
+                    <td className="tabular">{num(el.min_courses, 1)} / {num(el.max_courses || el.capacity, 1)}</td>
                     <td><StatusBadge value={el.status || "Active"} /></td>
+                    <td>
+                      {el.id ? (
+                        <button type="button" className="btn btn-sm" onClick={() => setAllocGroupId(str(el.id))}>
+                          Allocate Subject
+                        </button>
+                      ) : "—"}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -296,6 +482,36 @@ export function ElectiveManagementView({ data }: { data: FacultyRecord }) {
           </div>
         )}
       </SectionCard>
+
+      <Modal open={openCreate} title="Create Elective Group" onClose={() => setOpenCreate(false)}>
+        <form onSubmit={handleCreate} className="stack" style={{ gap: 12 }}>
+          <div className="field"><label htmlFor="eg-name">Group Name</label><input id="eg-name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Professional Elective I" /></div>
+          <div className="grid-3">
+            <div className="field"><label htmlFor="eg-sem">Semester</label><input id="eg-sem" type="number" min={1} max={10} value={semester} onChange={(e) => setSemester(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="eg-min">Min Courses</label><input id="eg-min" type="number" min={1} value={minCourses} onChange={(e) => setMinCourses(e.target.value)} required /></div>
+            <div className="field"><label htmlFor="eg-max">Max Courses</label><input id="eg-max" type="number" min={1} value={maxCourses} onChange={(e) => setMaxCourses(e.target.value)} required /></div>
+          </div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setOpenCreate(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Create Group"}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(allocGroupId)} title="Allocate Subject to Elective Group" onClose={() => setAllocGroupId(null)}>
+        <form onSubmit={handleAllocate} className="stack" style={{ gap: 12 }}>
+          <div className="field">
+            <label htmlFor="eg-sub">Subject</label>
+            <select id="eg-sub" value={subjectCode} onChange={(e) => setSubjectCode(e.target.value)} required>
+              {subjects.map((s) => <option key={str(s.code)} value={str(s.code)}>{str(s.code)} — {str(s.name)}</option>)}
+            </select>
+          </div>
+          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
+            <button type="button" className="btn" onClick={() => setAllocGroupId(null)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Allocating…" : "Allocate Subject"}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

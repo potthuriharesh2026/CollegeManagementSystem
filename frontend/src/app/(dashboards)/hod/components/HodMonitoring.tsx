@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Award, ClipboardCheck, FileText, GraduationCap } from "lucide-react";
+import { boltFetch } from "@/services/apiClient";
 import { KpiCard, ProgressBarRow, SectionCard, StatusBadge } from "@/components/ui/Primitives";
 import {
   asArray,
@@ -9,18 +10,30 @@ import {
   EmptyState,
   ExportButtons,
   FacultyRecord,
+  InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "@/app/(dashboards)/faculty/components/FacultyShared";
 
 /* ─── Attendance Monitoring & Reports ───────────────────────────────────── */
-export function HodAttendanceView({ data, isReport }: { data: FacultyRecord; isReport?: boolean }) {
+export function HodAttendanceView({
+  data,
+  isReport,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  isReport?: boolean;
+  onUpdated?: (msg: string) => void;
+}) {
   const attendance = asArray(data.attendance);
   const subjects = asArray(data.subjects);
+  const corrections = asArray(data.attendance_corrections);
   const [subj, setSubj] = useState("All");
   const [onlyShortage, setOnlyShortage] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const [notice, setNotice] = useState("");
 
   const filtered = useMemo(
     () => attendance.filter((a) => {
@@ -49,6 +62,7 @@ export function HodAttendanceView({ data, isReport }: { data: FacultyRecord; isR
         <KpiCard label="Records Tracked" value={attendance.length} sub="Student-subject rows" icon={<ClipboardCheck size={16} />} />
         <KpiCard label="Shortage Alerts (<75%)" value={shortageCount} sub="Require follow-up" icon={<AlertTriangle size={16} />} tone={shortageCount > 0 ? "danger" : "success"} />
       </div>
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
       <SectionCard
         title={`Attendance Ledger (${filtered.length})`}
         action={
@@ -79,6 +93,72 @@ export function HodAttendanceView({ data, isReport }: { data: FacultyRecord; isR
           </div>
         )}
       </SectionCard>
+
+      {!isReport && corrections.length > 0 && (
+        <SectionCard title={`Attendance Correction Escalations (${corrections.length})`} subtitle="HOD final approval for >48h locked or escalated student correction requests">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Student / Subject</th><th>Session</th><th>Change</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {corrections.map((c) => {
+                  const cid = str(c.id);
+                  return (
+                    <tr key={cid}>
+                      <td className="tabular">{cid}</td>
+                      <td><strong>{str(c.student_id)}</strong><div className="text-muted" style={{ fontSize: 12 }}>{str(c.subject_code)}</div></td>
+                      <td className="tabular">{str(c.session_date)} ({str(c.period)})</td>
+                      <td>{str(c.existing_status)} → <strong>{str(c.requested_status)}</strong></td>
+                      <td><StatusBadge value={c.status || "Submitted"} /></td>
+                      <td className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busyId === cid}
+                          onClick={async () => {
+                            setBusyId(cid);
+                            setErr("");
+                            try {
+                              const res = await boltFetch<FacultyRecord>(`/api/hod/attendance-corrections/${encodeURIComponent(cid)}/decide`, {
+                                method: "POST",
+                                body: JSON.stringify({ decision: "Approve", remarks: "Approved by HOD" }),
+                              });
+                              if (res.ok === false || res.error) setErr(str(res.error, "Decision failed."));
+                              else { setNotice(`Correction ${cid} approved.`); onUpdated?.(`Correction ${cid} approved.`); }
+                            } catch (ex) { setErr(ex instanceof Error ? ex.message : "Network error"); }
+                            finally { setBusyId(null); }
+                          }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={busyId === cid}
+                          onClick={async () => {
+                            setBusyId(cid);
+                            setErr("");
+                            try {
+                              const res = await boltFetch<FacultyRecord>(`/api/hod/attendance-corrections/${encodeURIComponent(cid)}/decide`, {
+                                method: "POST",
+                                body: JSON.stringify({ decision: "Reject", remarks: "Rejected by HOD" }),
+                              });
+                              if (res.ok === false || res.error) setErr(str(res.error, "Decision failed."));
+                              else { setNotice(`Correction ${cid} rejected.`); onUpdated?.(`Correction ${cid} rejected.`); }
+                            } catch (ex) { setErr(ex instanceof Error ? ex.message : "Network error"); }
+                            finally { setBusyId(null); }
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      )}
     </div>
   );
 }
@@ -251,10 +331,42 @@ export function HodResultsView({ data, backlogOnly }: { data: FacultyRecord; bac
 /* ─── Student Mentoring Monitoring ──────────────────────────────────────── */
 export function HodMentoringView({ data }: { data: FacultyRecord }) {
   const attendance = asArray(data.attendance).filter((a) => a.shortage);
+  const [notes, setNotes] = useState<FacultyRecord[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    boltFetch<{ notes?: FacultyRecord[] }>("/api/hod/mentoring")
+      .then((res) => {
+        if (active && res && Array.isArray(res.notes)) setNotes(res.notes);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Student Mentoring" subtitle="Department-level monitoring of students needing academic attention" badge="API Pending" />
-      <PendingApiBanner endpoints={["GET /api/hod/mentoring"]} note="Attendance shortage flags load live; mentoring meeting logs await the mentoring API." />
+      <PageHeader title="Student Mentoring" subtitle="Department-level monitoring of mentoring logs and students needing academic attention" readOnly />
+      <SectionCard title={`Recent Faculty Mentoring Logs (${notes.length})`} subtitle="Live check-ins logged via Faculty Mentoring">
+        {notes.length === 0 ? <EmptyState title="No mentoring logs recorded" description="Faculty mentor logs will appear here." /> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Student</th><th>Mentor</th><th>Category</th><th>Summary</th><th>Follow-up</th></tr></thead>
+              <tbody>
+                {notes.map((n) => (
+                  <tr key={str(n.id)}>
+                    <td className="tabular">{str(n.date)}</td>
+                    <td><strong>{str(n.student)}</strong></td>
+                    <td>{str(n.mentor)}</td>
+                    <td><span className="pill info">{str(n.category)}</span></td>
+                    <td>{str(n.note)}</td>
+                    <td className="tabular">{str(n.followUp)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SectionCard>
       <SectionCard title={`Students Below 75% Attendance (${attendance.length})`}>
         {attendance.length === 0 ? <EmptyState title="All students on track" description="No attendance shortage alerts flagged." /> : (
           <div className="table-wrap">

@@ -14,17 +14,30 @@ from django_bolt.param_functions import Depends, Query
 
 from apps.academic.models import (
     AcademicCalendarEvent,
+    AcademicRegulation,
     AcademicYear,
     Course,
     CourseOffering,
     CourseRegistration,
+    CurriculumCourse,
+    ElectiveGroup,
     Programme,
     Semester,
+    StudentProgression,
 )
 from apps.academic.services import get_faculty_workload
 from apps.accreditation.models import AccreditationCycle, AccreditationMetric, EvidenceItem
 from apps.admission.models import AdmissionApplication, AdmissionCycle, StudentRecord
-from apps.campus_ops.models import HostelRoom, TransportRoute
+from apps.campus_ops.models import (
+    Asset,
+    HostelAllocation,
+    HostelRoom,
+    InventoryItem,
+    Laboratory,
+    PurchaseOrder,
+    TransportPass,
+    TransportRoute,
+)
 from apps.communication.models import Circular
 from apps.core.errors import ConflictError, NotFoundError, ValidationDomainError
 from apps.core.rls import tenant_atomic
@@ -1577,53 +1590,108 @@ async def faculty_update_settings(
 
 
 # --- HOD ---
+def _hod_role_check(actor: AuthActor) -> PortalCtx:
+    ctx = resolve_portal_ctx(actor)
+    require_portal_roles(ctx, "hod", "principal")
+    return ctx
+
+
 @academics_roles_router.get("/hod/dashboard", guards=[AllowAny()])
 async def hod_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "hod", "principal")
+        ctx = _hod_role_check(actor)
         ay_code, sem_label = current_ay_and_sem(ctx.inst_id)
+        ext = get_portal_ext(ctx.institution)
+        leave_decisions = dict(ext.get("faculty_leave_decisions") or {})
+        naac_decisions = dict(ext.get("naac_decisions") or {})
+        marks_meta_map = dict(ext.get("marks_meta") or {})
+        sub_evals = dict(ext.get("submission_evals") or {})
+        asn_meta_map = dict(ext.get("assignment_meta") or {})
+
         with tenant_atomic(ctx.inst_id):
             dept = Department.objects.filter(institution_id=ctx.inst_id).first()
+            emp_rows = list(Employee.objects.filter(institution_id=ctx.inst_id)[:25])
+            emp_by_uid = {str(e.user_id): e for e in emp_rows if e.user_id}
             faculty = [
                 {
                     "id": str(e.id),
+                    "user_id": str(e.user_id or ""),
                     "emp_id": e.employee_code,
                     "name": e.full_name,
+                    "email": e.email,
                     "designation": e.designation,
                     "status": e.status.title(),
                 }
-                for e in Employee.objects.filter(institution_id=ctx.inst_id)[:25]
+                for e in emp_rows
             ]
+
+            prog_by_id = {p.id: p for p in Programme.objects.filter(institution_id=ctx.inst_id)}
+            stu_objs = list(StudentRecord.objects.filter(institution_id=ctx.inst_id)[:40])
             students = [
                 {
                     "id": str(s.user_id or s.id),
                     "roll_no": s.roll_number,
                     "name": s.full_name,
+                    "email": s.email or "",
+                    "course": (
+                        prog_by_id[s.programme_id].code
+                        if getattr(s, "programme_id", None) in prog_by_id
+                        else "B.Tech"
+                    ),
+                    "branch": dept.code if dept else "CSE",
                     "semester": s.current_semester,
+                    "section": getattr(s, "section", "") or "A",
                 }
-                for s in StudentRecord.objects.filter(institution_id=ctx.inst_id)[:30]
+                for s in stu_objs
             ]
-            subjects = [
-                {
-                    "code": c.code,
-                    "name": c.title,
-                    "credits": float(c.credits),
-                    "type": c.course_type.title(),
-                }
-                for c in Course.objects.filter(institution_id=ctx.inst_id)[:20]
-            ]
-            all_offs = {
-                o.id: o
-                for o in CourseOffering.objects.select_related("course", "faculty_user").filter(
-                    institution_id=ctx.inst_id
+
+            all_offs_list = list(
+                CourseOffering.objects.select_related("course", "semester", "faculty_user")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("course__code")
+            )
+            all_offs = {o.id: o for o in all_offs_list}
+            course_by_id = {o.course_id: o.course for o in all_offs_list}
+            for c in Course.objects.filter(institution_id=ctx.inst_id):
+                course_by_id.setdefault(c.id, c)
+
+            seen_codes: set[str] = set()
+            subjects = []
+            for o in all_offs_list:
+                if o.course.code in seen_codes:
+                    continue
+                seen_codes.add(o.course.code)
+                emp_match = emp_by_uid.get(str(o.faculty_user_id or ""))
+                subjects.append(
+                    {
+                        "code": o.course.code,
+                        "name": o.course.title,
+                        "semester": o.semester.term_number,
+                        "credits": float(o.course.credits),
+                        "type": o.course.course_type.title(),
+                        "faculty_id": str(emp_match.id) if emp_match else "",
+                    }
                 )
-            }
+            for c in Course.objects.filter(institution_id=ctx.inst_id)[:20]:
+                if c.code not in seen_codes:
+                    seen_codes.add(c.code)
+                    subjects.append(
+                        {
+                            "code": c.code,
+                            "name": c.title,
+                            "semester": 1,
+                            "credits": float(c.credits),
+                            "type": c.course_type.title(),
+                            "faculty_id": "",
+                        }
+                    )
+
             tt = [
                 {
                     "day": day_name(sl.day_of_week),
                     "period": f"{sl.start_time.strftime('%H:%M')}-{sl.end_time.strftime('%H:%M')}",
                     "subject_code": all_offs[sl.course_offering_id].course.code,
+                    "section": all_offs[sl.course_offering_id].section or "A",
                     "room": sl.classroom.code if sl.classroom else "LH-301",
                     "faculty": all_offs[sl.course_offering_id].faculty_user.full_name
                     if all_offs[sl.course_offering_id].faculty_user
@@ -1631,54 +1699,223 @@ async def hod_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> 
                 }
                 for sl in TimetableSlot.objects.select_related("classroom").filter(
                     institution_id=ctx.inst_id
-                )[:30]
+                )[:40]
                 if sl.course_offering_id in all_offs
             ]
-            leaves = [
-                {
-                    "id": str(lv.id),
-                    "user_id": str(lv.employee_id),
-                    "reason": lv.reason,
-                    "from_date": str(lv.start_date),
-                    "to_date": str(lv.end_date),
-                    "status": lv.status.title(),
-                }
-                for lv in LeaveRequest.objects.filter(institution_id=ctx.inst_id).order_by(
-                    "-created_at"
-                )[:20]
-            ]
-            naac_ev = [
-                {
-                    "id": str(ev.id),
-                    "title": ev.title,
-                    "criterion": ev.metric.criterion_code,
-                    "submitted_by": "Faculty",
-                    "hod_status": "Verified" if ev.verified else "Pending",
-                }
-                for ev in EvidenceItem.objects.select_related("metric").filter(
-                    institution_id=ctx.inst_id
-                )[:20]
-            ]
+
+            # Real department attendance aggregation across offerings
+            sess_by_off: dict[Any, list[ClassSession]] = {}
+            for cs in ClassSession.objects.filter(
+                institution_id=ctx.inst_id, course_offering_id__in=list(all_offs.keys())
+            ):
+                sess_by_off.setdefault(cs.course_offering_id, []).append(cs)
+            all_cs_ids = [cs.id for lst in sess_by_off.values() for cs in lst]
+            sa_map: dict[tuple[Any, str], str] = {
+                (sa.class_session_id, str(sa.student_user_id)): sa.status
+                for sa in StudentAttendance.objects.filter(
+                    institution_id=ctx.inst_id, class_session_id__in=all_cs_ids
+                )
+            }
+            att_rows = []
+            for off in all_offs_list[:6]:
+                off_sessions = sess_by_off.get(off.id, [])
+                cond = len(off_sessions)
+                if cond == 0:
+                    continue
+                for st in students[:25]:
+                    attended = sum(
+                        1
+                        for cs in off_sessions
+                        if sa_map.get((cs.id, st["id"]), StudentAttendance.Status.PRESENT)
+                        in {
+                            StudentAttendance.Status.PRESENT,
+                            StudentAttendance.Status.LATE,
+                            StudentAttendance.Status.EXCUSED,
+                        }
+                    )
+                    pct = round((attended / cond) * 100.0, 1)
+                    att_rows.append(
+                        {
+                            "id": f"{off.course.code}:{st['id']}",
+                            "student_id": st["id"],
+                            "subject_code": off.course.code,
+                            "attended": attended,
+                            "conducted": cond,
+                            "percentage": pct,
+                            "shortage": pct < 75.0,
+                        }
+                    )
+
+            avg_att = (
+                round(sum(r["percentage"] for r in att_rows) / len(att_rows), 1)
+                if att_rows
+                else 100.0
+            )
+            shortage_count = sum(1 for r in att_rows if r["shortage"])
+
+            my_asns = list(
+                Assignment.objects.filter(institution_id=ctx.inst_id).order_by("-created_at")[:30]
+            )
+            asns = []
+            for a in my_asns:
+                off = all_offs.get(a.course_offering_id)
+                am = dict(asn_meta_map.get(str(a.id)) or {})
+                asns.append(
+                    {
+                        "id": str(a.id),
+                        "title": a.title,
+                        "subject_code": off.course.code if off else "CS501",
+                        "due_date": iso_date(a.due_at),
+                        "max_marks": float(a.max_marks),
+                        "section": am.get("section", "A"),
+                        "status": "Active",
+                    }
+                )
+            subs = []
+            for sb in AssignmentSubmission.objects.filter(
+                institution_id=ctx.inst_id, assignment_id__in=[a.id for a in my_asns]
+            )[:60]:
+                ev_m = dict(sub_evals.get(str(sb.id)) or {})
+                subs.append(
+                    {
+                        "id": str(sb.id),
+                        "assignment_id": str(sb.assignment_id),
+                        "student_id": str(sb.student_user_id),
+                        "marks": float(sb.marks_awarded) if sb.marks_awarded is not None else None,
+                        "published": bool(ev_m.get("published", sb.marks_awarded is not None)),
+                    }
+                )
+
+            marks_rows = []
+            for m in ExamMarksEntry.objects.filter(institution_id=ctx.inst_id).order_by(
+                "-updated_at"
+            )[:60]:
+                crs = course_by_id.get(m.course_id)
+                mm = dict(marks_meta_map.get(str(m.id)) or {})
+                marks_rows.append(
+                    {
+                        "id": str(m.id),
+                        "student_id": str(m.student_user_id),
+                        "subject_code": crs.code if crs else "CS501",
+                        "exam": mm.get("exam", "Mid Examination 1"),
+                        "marks": float(m.internal_marks),
+                        "max_marks": int(mm.get("max_marks", 40)),
+                        "published": bool(mm.get("published", m.moderated or m.locked)),
+                    }
+                )
+
+            leaves = []
+            for lv in (
+                LeaveRequest.objects.select_related("leave_type")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("-created_at")[:30]
+            ):
+                ld = dict(leave_decisions.get(str(lv.id)) or {})
+                leaves.append(
+                    {
+                        "id": str(lv.id),
+                        "user_id": str(lv.employee_id),
+                        "leave_type": lv.leave_type.name if lv.leave_type else "Leave",
+                        "reason": lv.reason,
+                        "reason_note": ld.get("reason", ""),
+                        "from_date": str(lv.start_date),
+                        "to_date": str(lv.end_date),
+                        "status": ld.get("status", lv.status.title()),
+                    }
+                )
+
+            naac_ev = []
+            for ev in (
+                EvidenceItem.objects.select_related("metric", "metric__cycle")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("-created_at")[:25]
+            ):
+                nd = dict(naac_decisions.get(str(ev.id)) or {})
+                naac_ev.append(
+                    {
+                        "id": str(ev.id),
+                        "cycle_id": ev.metric.cycle.code
+                        if ev.metric and ev.metric.cycle
+                        else "NAAC-C3",
+                        "title": ev.title,
+                        "criterion": ev.metric.criterion_code,
+                        "submitted_by": "Faculty",
+                        "hod_status": nd.get("status", "Verified" if ev.verified else "Pending"),
+                        "reason_note": nd.get("reason", ""),
+                    }
+                )
+
             results = [
-                {"semester": idx + 1, "sgpa": float(r.sgpa), "cgpa": float(r.cgpa)}
+                {
+                    "id": str(r.id),
+                    "student_id": str(r.student_user_id),
+                    "semester": idx + 1,
+                    "sgpa": float(r.sgpa),
+                    "cgpa": float(r.cgpa),
+                    "backlogs": 0
+                    if r.result_status == StudentSemesterResult.ResultStatus.PASS
+                    else 1,
+                    "status": r.result_status.title(),
+                }
                 for idx, r in enumerate(
-                    StudentSemesterResult.objects.filter(institution_id=ctx.inst_id)[:20]
+                    StudentSemesterResult.objects.filter(institution_id=ctx.inst_id)[:30]
                 )
             ]
+
+            exams_out = [
+                {
+                    "id": str(es.id),
+                    "name": es.name,
+                    "subject_code": subjects[0]["code"] if subjects else "CS501",
+                    "date": str(es.start_date),
+                    "room": "LH-301",
+                }
+                for es in ExamSession.objects.filter(institution_id=ctx.inst_id)[:10]
+            ]
+
+            corrections_out = [
+                {
+                    "id": c.get("id", ""),
+                    "student_id": c.get("student_user_id", ""),
+                    "subject_code": c.get("subject_code", ""),
+                    "session_date": c.get("session_date", ""),
+                    "period": c.get("period", ""),
+                    "existing_status": c.get("existing_status", "Absent"),
+                    "requested_status": c.get("requested_status", "Present"),
+                    "reason": c.get("reason", ""),
+                    "status": c.get("status", "Submitted"),
+                    "reviewer_response": c.get("reviewer_response", ""),
+                }
+                for c in (ext.get("attendance_corrections") or [])
+            ]
+
             return {
                 "ok": True,
-                "profile": {"name": ctx.user.full_name or ctx.user.email, "status": "Active"},
+                "profile": {
+                    "id": str(ctx.user.id),
+                    "name": ctx.user.full_name or ctx.user.email,
+                    "email": ctx.user.email,
+                    "designation": ctx.employee.designation
+                    if ctx.employee
+                    else "Head of Department",
+                    "status": "Active",
+                },
                 "department": {
+                    "id": str(dept.id) if dept else "DEPT-CSE",
                     "name": dept.name if dept else "Computer Science & Engineering",
                     "code": dept.code if dept else "CSE",
                 },
-                "institution": {"academic_year": ay_code, "semester": sem_label},
+                "institution": {
+                    "name": ctx.institution.name,
+                    "academic_year": ay_code,
+                    "semester": sem_label,
+                },
                 "kpis": {
                     "student_count": len(students),
                     "faculty_count": len(faculty),
                     "active_subjects": len(subjects),
-                    "avg_attendance_pct": 86.5,
-                    "shortage_count": 0,
+                    "avg_attendance_pct": avg_att,
+                    "shortage_count": shortage_count,
                     "pending_tasks": sum(1 for lv in leaves if lv["status"] == "Pending"),
                     "pending_leaves": sum(1 for lv in leaves if lv["status"] == "Pending"),
                 },
@@ -1686,33 +1923,48 @@ async def hod_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> 
                 "students": students,
                 "subjects": subjects,
                 "timetable": tt,
-                "attendance": [],
-                "assignments": [],
-                "submissions": [],
-                "internal_marks": [],
-                "exams": [],
+                "attendance": att_rows,
+                "attendance_corrections": corrections_out,
+                "assignments": asns,
+                "submissions": subs,
+                "internal_marks": marks_rows,
+                "exams": exams_out,
                 "results": results,
                 "faculty_leaves": leaves,
                 "student_requests": [
                     {
+                        "id": str(g.id),
+                        "student_id": str(g.submitted_by_user_id or ""),
                         "category": g.category,
                         "description": g.description,
                         "status": g.status.title(),
+                        "response": g.resolution_notes,
                     }
-                    for g in GrievanceTicket.objects.filter(institution_id=ctx.inst_id)[:10]
+                    for g in GrievanceTicket.objects.filter(institution_id=ctx.inst_id).order_by(
+                        "-created_at"
+                    )[:20]
                 ],
                 "naac_evidence": naac_ev,
                 "budget_requests": [
                     {
+                        "id": str(b.id),
                         "title": f"FY {b.fiscal_year} Dept Budget",
+                        "purpose": f"Departmental allocation FY {b.fiscal_year}",
                         "amount": float(b.allocated_amount),
                         "status": "Approved",
                     }
                     for b in DepartmentBudget.objects.filter(institution_id=ctx.inst_id)[:10]
                 ],
                 "announcements": [
-                    {"title": c.title, "message": c.body}
-                    for c in Circular.objects.filter(institution_id=ctx.inst_id)[:10]
+                    {
+                        "id": str(c.id),
+                        "title": c.title,
+                        "message": c.body,
+                        "created_at": c.created_at.isoformat(),
+                    }
+                    for c in Circular.objects.filter(institution_id=ctx.inst_id).order_by(
+                        "-created_at"
+                    )[:15]
                 ],
                 "transport_overview": [],
                 "hostel_overview": [],
@@ -1727,8 +1979,7 @@ async def hod_publish_announcement(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "hod", "principal")
+        ctx = _hod_role_check(actor)
         with tenant_atomic(ctx.inst_id):
             c = Circular.objects.create(
                 institution_id=ctx.inst_id,
@@ -1752,22 +2003,47 @@ async def hod_decide_leave(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "hod", "principal")
-        decision = str(payload.get("decision") or "Approved").upper()
+        ctx = _hod_role_check(actor)
+        decision = str(payload.get("decision") or "Approved").strip()
+        reason_note = str(payload.get("reason") or "").strip()
+        dec_up = decision.upper()
         with tenant_atomic(ctx.inst_id):
-            lv = LeaveRequest.objects.filter(institution_id=ctx.inst_id, id=leave_id).first()
+            lv = (
+                LeaveRequest.objects.select_related("employee")
+                .filter(institution_id=ctx.inst_id, id=leave_id)
+                .first()
+            )
             if lv is None:
                 raise NotFoundError("Leave request not found")
-            lv.status = (
-                LeaveRequest.Status.APPROVED
-                if "APPROV" in decision
-                else LeaveRequest.Status.REJECTED
-            )
-            lv.decision_comment = str(payload.get("reason") or "")
-            lv.reviewed_by_id = ctx.user.id
-            lv.save(update_fields=["status", "decision_comment", "reviewed_by", "updated_at"])
-        return {"ok": True}
+            if lv.employee and lv.employee.user_id == ctx.user.id:
+                raise ValidationDomainError(
+                    "HOD cannot approve or decide their own leave application."
+                )
+            if "APPROV" in dec_up:
+                lv.status = LeaveRequest.Status.APPROVED
+                ui_status = "Approved"
+            elif "RETURN" in dec_up:
+                lv.status = LeaveRequest.Status.PENDING
+                ui_status = "Returned"
+            else:
+                lv.status = LeaveRequest.Status.REJECTED
+                ui_status = "Rejected"
+            lv.decided_by_id = ctx.user.id
+            lv.decided_at = timezone.now()
+            lv.save(update_fields=["status", "decided_by_id", "decided_at", "updated_at"])
+
+        def _mut(ext: dict[str, Any]) -> None:
+            lmap = dict(ext.get("faculty_leave_decisions") or {})
+            lmap[str(leave_id)] = {
+                "status": ui_status,
+                "reason": reason_note,
+                "decided_by": str(ctx.user.id),
+                "decided_at": timezone.now().isoformat(),
+            }
+            ext["faculty_leave_decisions"] = lmap
+
+        update_portal_ext(ctx.inst_id, _mut)
+        return {"ok": True, "id": str(leave_id), "status": ui_status}
 
     return await sync_to_async(_run)()
 
@@ -1780,30 +2056,331 @@ async def hod_decide_naac(
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "hod", "naac")
-        decision = str(payload.get("decision") or "Approved").upper()
+        require_portal_roles(ctx, "hod", "naac", "principal")
+        decision = str(payload.get("decision") or "Verified").strip()
+        reason_note = str(payload.get("reason") or "").strip()
+        dec_up = decision.upper()
         with tenant_atomic(ctx.inst_id):
             ev = EvidenceItem.objects.filter(institution_id=ctx.inst_id, id=ev_id).first()
             if ev is None:
                 raise NotFoundError("Evidence item not found")
-            ev.verified = "APPROV" in decision or "VERIF" in decision
-            ev.verified_by_user_id = ctx.user.id
-            ev.save(update_fields=["verified", "verified_by_user_id", "updated_at"])
-        return {"ok": True}
+            ev.verified = "APPROV" in dec_up or "VERIF" in dec_up
+            ev.save(update_fields=["verified", "updated_at"])
+            ui_status = (
+                "Verified"
+                if "VERIF" in dec_up
+                else (
+                    "Approved"
+                    if "APPROV" in dec_up
+                    else ("Returned" if "RETURN" in dec_up else "Rejected")
+                )
+            )
+
+        def _mut(ext: dict[str, Any]) -> None:
+            nmap = dict(ext.get("naac_decisions") or {})
+            nmap[str(ev_id)] = {
+                "status": ui_status,
+                "reason": reason_note,
+                "decided_by": str(ctx.user.id),
+                "decided_at": timezone.now().isoformat(),
+            }
+            ext["naac_decisions"] = nmap
+
+        update_portal_ext(ctx.inst_id, _mut)
+        return {"ok": True, "id": str(ev_id), "hod_status": ui_status}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/hod/mentoring", guards=[AllowAny()])
+async def hod_list_mentoring(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        ext = get_portal_ext(ctx.institution)
+        meta_map = dict(ext.get("mentoring_meta") or {})
+        with tenant_atomic(ctx.inst_id):
+            stu_map = {
+                str(s.user_id): s.full_name
+                for s in StudentRecord.objects.filter(institution_id=ctx.inst_id)
+                if s.user_id
+            }
+            emp_map = {
+                str(u.id): u.full_name for u in User.objects.filter(institution_id=ctx.inst_id)
+            }
+            notes = []
+            for lg in MentoringLog.objects.filter(institution_id=ctx.inst_id).order_by(
+                "-meeting_date", "-created_at"
+            )[:40]:
+                mm = dict(meta_map.get(str(lg.id)) or {})
+                notes.append(
+                    {
+                        "id": str(lg.id),
+                        "student_id": str(lg.student_user_id),
+                        "student": stu_map.get(str(lg.student_user_id), str(lg.student_user_id)),
+                        "mentor": emp_map.get(str(lg.mentor_user_id), "Faculty Mentor"),
+                        "date": str(lg.meeting_date),
+                        "category": mm.get("category", "Academic Progress"),
+                        "note": lg.summary,
+                        "followUp": mm.get("follow_up", lg.action_items or ""),
+                    }
+                )
+            return {"ok": True, "notes": notes}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/hod/laboratories", guards=[AllowAny()])
+async def hod_list_laboratories(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            labs = [
+                {
+                    "id": str(lb.id),
+                    "code": lb.code,
+                    "name": lb.name,
+                    "capacity": lb.capacity,
+                    "is_active": lb.is_active,
+                }
+                for lb in Laboratory.objects.filter(institution_id=ctx.inst_id).order_by("code")
+            ]
+            return {"ok": True, "laboratories": labs}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/hod/inventory", guards=[AllowAny()])
+async def hod_list_inventory(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            items = [
+                {
+                    "id": str(i.id),
+                    "sku": i.sku,
+                    "name": i.name,
+                    "lab_name": i.lab_name or "Department Lab",
+                    "quantity_on_hand": i.quantity_on_hand,
+                    "reorder_level": i.reorder_level,
+                    "status": "Low Stock" if i.quantity_on_hand <= i.reorder_level else "Available",
+                }
+                for i in InventoryItem.objects.filter(institution_id=ctx.inst_id).order_by("sku")
+            ]
+            assets = [
+                {
+                    "id": str(a.id),
+                    "asset_tag": a.asset_tag,
+                    "name": a.name,
+                    "category": a.category,
+                    "purchase_cost": float(a.purchase_cost),
+                    "status": a.status.title(),
+                }
+                for a in Asset.objects.filter(institution_id=ctx.inst_id).order_by("asset_tag")
+            ]
+            pos = [
+                {
+                    "id": str(p.id),
+                    "po_number": p.po_number,
+                    "total_amount": float(p.total_amount),
+                    "status": p.status.title(),
+                }
+                for p in PurchaseOrder.objects.filter(institution_id=ctx.inst_id).order_by(
+                    "-created_at"
+                )
+            ]
+            return {"ok": True, "items": items, "assets": assets, "purchase_orders": pos}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/hod/student-requests/{req_id}/decide", guards=[AllowAny()])
+async def hod_decide_student_request(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    req_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        tid = UUID(req_id)
+        decision = str(payload.get("decision") or "Resolved").strip()
+        remarks = str(payload.get("remarks") or "").strip()
+        dec_up = decision.upper()
+        with tenant_atomic(ctx.inst_id):
+            ticket = GrievanceTicket.objects.filter(institution_id=ctx.inst_id, id=tid).first()
+            if ticket is None:
+                raise NotFoundError("Student request not found")
+            if "APPROV" in dec_up or "RESOLV" in dec_up:
+                ticket.status = GrievanceTicket.Status.RESOLVED
+                ticket.resolved_at = timezone.now()
+            elif "REJECT" in dec_up or "CLOS" in dec_up:
+                ticket.status = GrievanceTicket.Status.CLOSED
+                ticket.resolved_at = timezone.now()
+            else:
+                ticket.status = GrievanceTicket.Status.INVESTIGATING
+            ticket.resolution_notes = remarks or decision
+            ticket.save(update_fields=["status", "resolution_notes", "resolved_at", "updated_at"])
+            return {"ok": True, "id": str(ticket.id), "status": ticket.status.title()}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/hod/attendance-corrections/{corr_id}/decide", guards=[AllowAny()])
+async def hod_decide_attendance_correction(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    corr_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        decision = str(payload.get("decision") or "Approve").strip()
+        remarks = str(payload.get("remarks") or "").strip()
+        dec_up = decision.upper()
+        target_item: dict[str, Any] = {}
+
+        def _mut(ext: dict[str, Any]) -> None:
+            items = list(ext.get("attendance_corrections") or [])
+            for item in items:
+                if str(item.get("id")) == corr_id:
+                    item["status"] = "Approved" if "APPROV" in dec_up else "Rejected"
+                    item["reviewer_response"] = remarks or f"HOD: {item['status']}"
+                    item["assigned_reviewer"] = ctx.user.full_name or "HOD"
+                    item["last_updated_at"] = timezone.now().isoformat()
+                    target_item.update(item)
+                    break
+            ext["attendance_corrections"] = items
+
+        update_portal_ext(ctx.inst_id, _mut)
+        if not target_item:
+            raise NotFoundError("Attendance correction request not found")
+
+        if target_item.get("status") == "Approved":
+            with tenant_atomic(ctx.inst_id):
+                try:
+                    stu_uid = UUID(str(target_item.get("student_user_id")))
+                    s_date = date.fromisoformat(str(target_item.get("session_date")))
+                    code = str(target_item.get("subject_code") or "")
+                    off = CourseOffering.objects.filter(
+                        institution_id=ctx.inst_id, course__code=code
+                    ).first()
+                    if off is not None:
+                        sess = ClassSession.objects.filter(
+                            institution_id=ctx.inst_id,
+                            course_offering_id=off.id,
+                            session_date=s_date,
+                        ).first()
+                        if sess is not None:
+                            req_status = (
+                                StudentAttendance.Status.PRESENT
+                                if str(target_item.get("requested_status")).lower() == "present"
+                                else StudentAttendance.Status.ABSENT
+                            )
+                            StudentAttendance.objects.update_or_create(
+                                institution_id=ctx.inst_id,
+                                class_session=sess,
+                                student_user_id=stu_uid,
+                                defaults={"status": req_status},
+                            )
+                except (ValueError, TypeError):
+                    pass
+
+        return {"ok": True, "id": corr_id, "status": target_item["status"]}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/hod/transport", guards=[AllowAny()])
+async def hod_transport_overview(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            routes = [
+                {
+                    "id": str(r.id),
+                    "route_code": r.route_code,
+                    "name": r.name,
+                    "vehicle_number": r.vehicle_number,
+                    "capacity": r.capacity,
+                    "occupied_seats": r.occupied_seats,
+                }
+                for r in TransportRoute.objects.filter(institution_id=ctx.inst_id).order_by(
+                    "route_code"
+                )
+            ]
+            allocations = [
+                {
+                    "id": str(tp.id),
+                    "student_id": str(tp.student_user_id),
+                    "route_id": tp.route.route_code if tp.route else "",
+                    "stop": tp.route.name if tp.route else "Campus Stop",
+                    "fee_status": "Paid" if tp.status == "ACTIVE" else tp.status.title(),
+                }
+                for tp in TransportPass.objects.select_related("route").filter(
+                    institution_id=ctx.inst_id
+                )[:40]
+            ]
+            return {"ok": True, "routes": routes, "allocations": allocations}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/hod/hostel", guards=[AllowAny()])
+async def hod_hostel_overview(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _hod_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            rooms = list(HostelRoom.objects.filter(institution_id=ctx.inst_id))
+            block_names = sorted({r.hostel_name for r in rooms})
+            blocks = [
+                {
+                    "id": bn,
+                    "name": bn,
+                    "rooms": sum(1 for r in rooms if r.hostel_name == bn),
+                    "occupied": sum(r.occupied_count for r in rooms if r.hostel_name == bn),
+                }
+                for bn in block_names
+            ]
+            allocations = [
+                {
+                    "id": str(ha.id),
+                    "student_id": str(ha.student_user_id),
+                    "block_id": ha.room.hostel_name if ha.room else "",
+                    "room_no": ha.room.room_number if ha.room else "",
+                    "fee_status": "Paid"
+                    if ha.status == HostelAllocation.Status.ACTIVE
+                    else ha.status.title(),
+                }
+                for ha in HostelAllocation.objects.select_related("room").filter(
+                    institution_id=ctx.inst_id
+                )[:40]
+            ]
+            return {"ok": True, "blocks": blocks, "allocations": allocations}
 
     return await sync_to_async(_run)()
 
 
 # --- Academic Admin ---
+def _acad_role_check(actor: AuthActor) -> PortalCtx:
+    ctx = resolve_portal_ctx(actor)
+    require_portal_roles(ctx, "academic_admin", "principal")
+    return ctx
+
+
 @academics_roles_router.get("/academic-admin/dashboard", guards=[AllowAny()])
 async def academic_admin_dashboard(
     actor: Annotated[AuthActor, Depends(resolve_actor)],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "principal")
+        ctx = _acad_role_check(actor)
         ay_code, sem_label = current_ay_and_sem(ctx.inst_id)
+        ext = get_portal_ext(ctx.institution)
         with tenant_atomic(ctx.inst_id):
+            dept = Department.objects.filter(institution_id=ctx.inst_id).first()
             prog_map = {p.id: p for p in Programme.objects.filter(institution_id=ctx.inst_id)}
             progs = [
                 {
@@ -1816,18 +2393,70 @@ async def academic_admin_dashboard(
                 }
                 for p in prog_map.values()
             ]
+            ay_rows = [
+                {
+                    "id": str(ay.id),
+                    "code": ay.code,
+                    "name": ay.name,
+                    "start_date": str(ay.start_date),
+                    "end_date": str(ay.end_date),
+                    "status": "Active"
+                    if ay.is_current
+                    else ("Open" if ay.is_active else "Archived"),
+                }
+                for ay in AcademicYear.objects.filter(institution_id=ctx.inst_id).order_by(
+                    "-start_date"
+                )
+            ]
+            reg_rows = [
+                {
+                    "id": str(r.id),
+                    "code": r.code,
+                    "name": r.name,
+                    "effective_year": r.effective_from_year,
+                    "total_credits": float(r.programme.total_credits_required)
+                    if r.programme
+                    else 160.0,
+                    "min_attendance_percent": float(r.min_attendance_percent),
+                    "min_cgpa_for_promotion": float(r.min_cgpa_for_promotion),
+                    "status": "Active" if r.is_active else "Archived",
+                }
+                for r in AcademicRegulation.objects.select_related("programme").filter(
+                    institution_id=ctx.inst_id
+                )
+            ]
+            sem_rows = [
+                {
+                    "id": str(s.id),
+                    "code": s.code,
+                    "name": s.name,
+                    "term_number": s.term_number,
+                    "start_date": str(s.start_date),
+                    "end_date": str(s.end_date),
+                    "registration_open": s.registration_open,
+                    "status": "Current" if s.is_current else "Scheduled",
+                }
+                for s in Semester.objects.filter(institution_id=ctx.inst_id).order_by("term_number")
+            ]
+
             courses = list(Course.objects.filter(institution_id=ctx.inst_id))
             offerings = list(
                 CourseOffering.objects.select_related("course", "semester", "faculty_user").filter(
                     institution_id=ctx.inst_id
                 )
             )
+            off_sem_by_course: dict[Any, int] = {}
+            for o in offerings:
+                off_sem_by_course.setdefault(o.course_id, o.semester.term_number)
             assigned_course_ids = {o.course_id for o in offerings if o.faculty_user_id}
+
             subjects = [
                 {
+                    "id": str(c.id),
                     "code": c.code,
                     "name": c.title,
-                    "semester": 5,
+                    "department_id": str(c.department_id or (dept.id if dept else "")),
+                    "semester": off_sem_by_course.get(c.id, 5),
                     "credits": float(c.credits),
                     "type": c.course_type.title(),
                 }
@@ -1837,7 +2466,7 @@ async def academic_admin_dashboard(
                 {
                     "code": c.code,
                     "name": c.title,
-                    "semester": 5,
+                    "semester": off_sem_by_course.get(c.id, 5),
                     "type": c.course_type.title(),
                 }
                 for c in courses
@@ -1845,12 +2474,23 @@ async def academic_admin_dashboard(
             ]
             allocations = [
                 {
+                    "id": str(o.id),
                     "subject_code": o.course.code,
+                    "faculty_id": str(o.faculty_user_id or ""),
                     "faculty": o.faculty_user.full_name if o.faculty_user else "Unassigned",
                     "section": o.section,
                     "semester": o.semester.term_number,
                 }
                 for o in offerings
+            ]
+            faculty_list = [
+                {
+                    "id": str(e.user_id or e.id),
+                    "emp_id": e.employee_code,
+                    "name": e.full_name,
+                    "email": e.email,
+                }
+                for e in Employee.objects.filter(institution_id=ctx.inst_id)[:30]
             ]
             off_by_id = {o.id: o for o in offerings}
             tt = [
@@ -1873,7 +2513,78 @@ async def academic_admin_dashboard(
             for c in courses:
                 lbl = c.course_type.title()
                 type_counts[lbl] = type_counts.get(lbl, 0) + 1
-            ext = get_portal_ext(ctx.institution)
+
+            cal_events = list(AcademicCalendarEvent.objects.filter(institution_id=ctx.inst_id))
+            holidays_out = []
+            non_working_out = []
+            events_out = []
+            for ev in cal_events:
+                ev_obj = {
+                    "id": str(ev.id),
+                    "title": ev.title,
+                    "name": ev.title,
+                    "type": ev.event_type,
+                    "date": str(ev.start_date),
+                    "start": str(ev.start_date),
+                    "end": str(ev.end_date),
+                    "is_working_day": ev.is_working_day,
+                    "reason": ev.description or ev.event_type.replace("_", " ").title(),
+                }
+                events_out.append(ev_obj)
+                if ev.event_type == AcademicCalendarEvent.EventType.HOLIDAY:
+                    holidays_out.append(ev_obj)
+                elif not ev.is_working_day:
+                    non_working_out.append(ev_obj)
+
+            elective_groups = [
+                {
+                    "id": str(eg.id),
+                    "name": eg.name,
+                    "semester": eg.semester_number,
+                    "min_courses": eg.min_courses,
+                    "max_courses": eg.max_courses,
+                    "capacity": 60,
+                    "status": "Active",
+                }
+                for eg in ElectiveGroup.objects.filter(institution_id=ctx.inst_id)
+            ]
+
+            stu_mapping_ext = dict(ext.get("student_mappings") or {})
+            students_out = [
+                {
+                    "id": str(s.id),
+                    "user_id": str(s.user_id or ""),
+                    "roll_no": s.roll_number,
+                    "name": s.full_name,
+                    "email": s.email or "",
+                    "semester": s.current_semester,
+                    "section": stu_mapping_ext.get(str(s.id), {}).get("section", "A"),
+                    "batch": stu_mapping_ext.get(str(s.id), {}).get("batch", ""),
+                    "course": (
+                        prog_map[s.programme_id].name
+                        if getattr(s, "programme_id", None) in prog_map
+                        else "CSE"
+                    ),
+                    "status": s.status.title(),
+                }
+                for s in StudentRecord.objects.filter(institution_id=ctx.inst_id)[:50]
+            ]
+
+            curriculum_out = [
+                {
+                    "id": str(cc.id),
+                    "programme": cc.programme.name,
+                    "course_code": cc.course.code,
+                    "course_title": cc.course.title,
+                    "semester": cc.semester_number,
+                    "is_mandatory": cc.is_mandatory,
+                    "elective_group": cc.elective_group,
+                }
+                for cc in CurriculumCourse.objects.select_related("programme", "course").filter(
+                    institution_id=ctx.inst_id
+                )[:60]
+            ]
+
             return {
                 "ok": True,
                 "profile": {"name": ctx.user.full_name or ctx.user.email, "status": "Active"},
@@ -1889,15 +2600,24 @@ async def academic_admin_dashboard(
                     "assigned_faculty": len(assigned_course_ids),
                     "pending_tasks": len(unassigned),
                 },
+                "academic_years": ay_rows,
+                "regulations": reg_rows,
+                "semesters": sem_rows,
                 "courses": progs,
                 "subjects": subjects,
+                "curriculum": curriculum_out,
+                "electives": elective_groups,
                 "unassigned_subjects": unassigned,
                 "allocations": allocations,
+                "faculty": faculty_list,
                 "timetable": tt,
                 "subject_types": [{"type": k, "count": v} for k, v in type_counts.items()],
                 "admissions": [
                     {
+                        "id": str(a.id),
+                        "name": a.applicant_name,
                         "applicant_name": a.applicant_name,
+                        "email": a.email,
                         "course": (
                             prog_map[a.programme_id].degree_level
                             if a.programme_id in prog_map
@@ -1909,27 +2629,40 @@ async def academic_admin_dashboard(
                         "fee_status": "Paid",
                         "status": a.status.title(),
                     }
-                    for a in AdmissionApplication.objects.filter(institution_id=ctx.inst_id)[:20]
+                    for a in AdmissionApplication.objects.filter(institution_id=ctx.inst_id)[:25]
                 ],
+                "students": students_out,
                 "departments": [
-                    {"code": d.code, "name": d.name, "type": d.department_type}
+                    {
+                        "id": str(d.id),
+                        "code": d.code,
+                        "name": d.name,
+                        "category": d.department_type.title(),
+                    }
                     for d in Department.objects.filter(institution_id=ctx.inst_id)
                 ],
-                "academic_calendar": [
-                    {
-                        "title": ev.title,
-                        "type": ev.event_type,
-                        "start": str(ev.start_date),
-                        "end": str(ev.end_date),
-                    }
-                    for ev in AcademicCalendarEvent.objects.filter(institution_id=ctx.inst_id)
-                ],
-                "regulation_config": [{"code": "R22", "min_attendance_pct": 75}],
+                "academic_calendar": {
+                    "holidays": holidays_out,
+                    "non_working_days": non_working_out,
+                    "events": events_out,
+                    "published": bool(ext.get("calendar_published", True)),
+                },
+                "regulation_config": reg_rows[0]
+                if reg_rows
+                else {"code": "R22", "min_attendance_percent": 75},
                 "semester_subjects": subjects,
                 "batches": list(ext.get("batches") or []),
+                "sections": list(ext.get("sections") or []),
                 "notices": [
-                    {"title": c.title, "message": c.body}
-                    for c in Circular.objects.filter(institution_id=ctx.inst_id)[:10]
+                    {
+                        "id": str(c.id),
+                        "title": c.title,
+                        "message": c.body,
+                        "created_at": c.created_at.isoformat(),
+                    }
+                    for c in Circular.objects.filter(institution_id=ctx.inst_id).order_by(
+                        "-created_at"
+                    )[:15]
                 ],
                 "transport_count": TransportRoute.objects.filter(
                     institution_id=ctx.inst_id
@@ -1944,8 +2677,7 @@ async def academic_admin_dashboard(
 async def academic_admin_batches_list(
     actor: Annotated[AuthActor, Depends(resolve_actor)],
 ) -> dict[str, Any]:
-    ctx = await sync_to_async(resolve_portal_ctx)(actor)
-    require_portal_roles(ctx, "academic_admin", "principal")
+    ctx = await sync_to_async(_acad_role_check)(actor)
     ext = get_portal_ext(ctx.institution)
     return {"ok": True, "batches": list(ext.get("batches") or [])}
 
@@ -1956,13 +2688,12 @@ async def academic_admin_batches_create(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "principal")
+        ctx = _acad_role_check(actor)
+        batch_obj: dict[str, Any] = {}
 
         def _mut(ext: dict[str, Any]) -> None:
             batches = list(ext.get("batches") or [])
-            batches.insert(
-                0,
+            batch_obj.update(
                 {
                     "id": f"BAT-{len(batches) + 1}",
                     "name": str(payload.get("name") or "Batch"),
@@ -1971,12 +2702,14 @@ async def academic_admin_batches_create(
                     "semester": int(payload.get("semester") or 5),
                     "section": str(payload.get("section") or "A"),
                     "strength": int(payload.get("strength") or 60),
-                },
+                    "status": "Active",
+                }
             )
+            batches.insert(0, batch_obj)
             ext["batches"] = batches
 
         update_portal_ext(ctx.inst_id, _mut)
-        return {"ok": True}
+        return {"ok": True, "batch": batch_obj}
 
     return await sync_to_async(_run)()
 
@@ -1987,8 +2720,7 @@ async def academic_admin_create_course(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "principal")
+        ctx = _acad_role_check(actor)
         branch = str(payload.get("branch") or "CSE").strip()
         course_lvl = str(payload.get("course") or "UG").strip().upper()
         if course_lvl not in {"UG", "PG", "DIPLOMA", "PHD"}:
@@ -2014,8 +2746,7 @@ async def academic_admin_create_subject(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "principal")
+        ctx = _acad_role_check(actor)
         type_map = {
             "Theory": Course.CourseType.CORE,
             "Laboratory": Course.CourseType.LAB,
@@ -2044,7 +2775,7 @@ async def academic_admin_allocate_faculty(
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "hod")
+        require_portal_roles(ctx, "academic_admin", "hod", "principal")
         code = str(payload.get("subject_code") or "").strip().upper()
         fac_ref = str(payload.get("faculty_id") or "").strip()
         section = str(payload.get("section") or "A").strip()
@@ -2072,10 +2803,21 @@ async def academic_admin_allocate_faculty(
                     end_date="2026-12-31",
                     is_current=True,
                 )
-            fac_user = User.objects.filter(
-                institution_id=ctx.inst_id, email__icontains=fac_ref
-            ).first()
-            if fac_user is None:
+            fac_user = None
+            try:
+                fac_uuid = UUID(fac_ref)
+                fac_user = User.objects.filter(institution_id=ctx.inst_id, id=fac_uuid).first()
+                if fac_user is None:
+                    emp = Employee.objects.filter(institution_id=ctx.inst_id, id=fac_uuid).first()
+                    if emp and emp.user_id:
+                        fac_user = emp.user
+            except (ValueError, TypeError):
+                pass
+            if fac_user is None and fac_ref:
+                fac_user = User.objects.filter(
+                    institution_id=ctx.inst_id, email__icontains=fac_ref
+                ).first()
+            if fac_user is None and fac_ref:
                 fac_user = User.objects.filter(
                     institution_id=ctx.inst_id, full_name__icontains=fac_ref
                 ).first()
@@ -2097,8 +2839,7 @@ async def academic_admin_publish_notice(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
-        ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "principal")
+        ctx = _acad_role_check(actor)
         with tenant_atomic(ctx.inst_id):
             c = Circular.objects.create(
                 institution_id=ctx.inst_id,
@@ -2122,7 +2863,7 @@ async def academic_admin_add_timetable(
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
-        require_portal_roles(ctx, "academic_admin", "hod")
+        require_portal_roles(ctx, "academic_admin", "hod", "principal")
         d_num = day_number(str(payload.get("day") or "Mon"))
         t_start, t_end = _parse_period(str(payload.get("period") or "09:00-10:00"))
         code = str(payload.get("subject_code") or "").strip().upper()
@@ -2164,6 +2905,614 @@ async def academic_admin_add_timetable(
                 faculty_user_id=off.faculty_user_id,
             )
             return {"ok": True, "id": str(slot.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/academic-years", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_year(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValidationDomainError("Academic year name is required")
+        code = str(payload.get("code") or name).strip().upper()[:32]
+        s_date = date.fromisoformat(str(payload.get("start_date") or "2027-07-01"))
+        e_date = date.fromisoformat(str(payload.get("end_date") or "2028-05-31"))
+        with tenant_atomic(ctx.inst_id):
+            is_cur = bool(payload.get("is_current", False))
+            if is_cur:
+                AcademicYear.objects.filter(institution_id=ctx.inst_id).update(is_current=False)
+            ay = AcademicYear.objects.create(
+                institution_id=ctx.inst_id,
+                code=code,
+                name=name,
+                start_date=s_date,
+                end_date=e_date,
+                is_current=is_cur,
+            )
+            return {"ok": True, "id": str(ay.id), "code": ay.code}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.patch("/academic-admin/academic-years/{ay_id}", guards=[AllowAny()])
+async def academic_admin_update_year(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    ay_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            ay = AcademicYear.objects.filter(institution_id=ctx.inst_id, id=ay_id).first()
+            if ay is None:
+                raise NotFoundError("Academic year not found")
+            if payload.get("is_current") is True:
+                AcademicYear.objects.filter(institution_id=ctx.inst_id).update(is_current=False)
+                ay.is_current = True
+            if "is_active" in payload:
+                ay.is_active = bool(payload["is_active"])
+            if payload.get("name"):
+                ay.name = str(payload["name"]).strip()
+            ay.save()
+            return {"ok": True, "id": str(ay.id), "is_current": ay.is_current}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/regulations", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_regulation(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        code = str(payload.get("code") or "").strip().upper()
+        if not code:
+            raise ValidationDomainError("Regulation code is required")
+        with tenant_atomic(ctx.inst_id):
+            reg = AcademicRegulation.objects.create(
+                institution_id=ctx.inst_id,
+                code=code,
+                name=str(payload.get("name") or f"Regulation {code}").strip(),
+                effective_from_year=int(payload.get("effective_year") or 2026),
+                min_attendance_percent=Decimal(str(payload.get("min_attendance_percent") or 75)),
+                min_cgpa_for_promotion=Decimal(str(payload.get("min_cgpa_for_promotion") or 5.0)),
+            )
+            return {"ok": True, "id": str(reg.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.patch("/academic-admin/regulations/{reg_id}", guards=[AllowAny()])
+async def academic_admin_update_regulation(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    reg_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            reg = AcademicRegulation.objects.filter(institution_id=ctx.inst_id, id=reg_id).first()
+            if reg is None:
+                raise NotFoundError("Regulation not found")
+            if "is_active" in payload:
+                reg.is_active = bool(payload["is_active"])
+            if "min_attendance_percent" in payload:
+                reg.min_attendance_percent = Decimal(str(payload["min_attendance_percent"]))
+            reg.save()
+            return {"ok": True, "id": str(reg.id), "is_active": reg.is_active}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/semesters", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_semester(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            ay = (
+                AcademicYear.objects.filter(institution_id=ctx.inst_id, is_current=True).first()
+                or AcademicYear.objects.filter(institution_id=ctx.inst_id).first()
+            )
+            if ay is None:
+                ay = AcademicYear.objects.create(
+                    institution_id=ctx.inst_id,
+                    code="2026-27",
+                    name="AY 2026-27",
+                    start_date=date(2026, 7, 1),
+                    end_date=date(2027, 6, 30),
+                    is_current=True,
+                )
+            term = int(payload.get("term_number") or 1)
+            code = str(payload.get("code") or f"SEM-{term}").strip().upper()
+            sem = Semester.objects.create(
+                institution_id=ctx.inst_id,
+                academic_year=ay,
+                code=code,
+                name=str(payload.get("name") or f"Semester {term}"),
+                term_number=term,
+                start_date=date.fromisoformat(str(payload.get("start_date") or str(ay.start_date))),
+                end_date=date.fromisoformat(str(payload.get("end_date") or str(ay.end_date))),
+                registration_open=bool(payload.get("registration_open", True)),
+            )
+            return {"ok": True, "id": str(sem.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.patch("/academic-admin/semesters/{sem_id}", guards=[AllowAny()])
+async def academic_admin_update_semester(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    sem_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            sem = Semester.objects.filter(institution_id=ctx.inst_id, id=sem_id).first()
+            if sem is None:
+                raise NotFoundError("Semester not found")
+            if "registration_open" in payload:
+                sem.registration_open = bool(payload["registration_open"])
+            if payload.get("is_current") is True:
+                Semester.objects.filter(institution_id=ctx.inst_id).update(is_current=False)
+                sem.is_current = True
+            sem.save()
+            return {"ok": True, "id": str(sem.id), "registration_open": sem.registration_open}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/curriculum", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_curriculum(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        code = str(payload.get("subject_code") or "").strip().upper()
+        sem_num = int(payload.get("semester") or 1)
+        with tenant_atomic(ctx.inst_id):
+            prog = Programme.objects.filter(institution_id=ctx.inst_id).first()
+            course = Course.objects.filter(institution_id=ctx.inst_id, code=code).first()
+            if prog is None or course is None:
+                raise NotFoundError("Programme or course not found")
+            entry, _ = CurriculumCourse.objects.update_or_create(
+                institution_id=ctx.inst_id,
+                programme=prog,
+                course=course,
+                semester_number=sem_num,
+                defaults={
+                    "is_mandatory": bool(payload.get("is_mandatory", True)),
+                    "elective_group": str(payload.get("elective_group") or ""),
+                },
+            )
+            return {"ok": True, "id": str(entry.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.patch("/academic-admin/curriculum/{entry_id}", guards=[AllowAny()])
+async def academic_admin_update_curriculum(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    entry_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            cc = CurriculumCourse.objects.filter(institution_id=ctx.inst_id, id=entry_id).first()
+            if cc is None:
+                raise NotFoundError("Curriculum entry not found")
+            if "is_mandatory" in payload:
+                cc.is_mandatory = bool(payload["is_mandatory"])
+            if "semester" in payload:
+                cc.semester_number = int(payload["semester"])
+            cc.save()
+            return {"ok": True, "id": str(cc.id), "is_mandatory": cc.is_mandatory}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/electives", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_elective(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValidationDomainError("Elective group name is required")
+        with tenant_atomic(ctx.inst_id):
+            prog = Programme.objects.filter(institution_id=ctx.inst_id).first()
+            if prog is None:
+                raise NotFoundError("Programme not found")
+            eg = ElectiveGroup.objects.create(
+                institution_id=ctx.inst_id,
+                programme=prog,
+                semester_number=int(payload.get("semester") or 5),
+                name=name,
+                min_courses=int(payload.get("min_courses") or 1),
+                max_courses=int(payload.get("max_courses") or 2),
+            )
+            return {"ok": True, "id": str(eg.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/electives/{eg_id}/allocate", guards=[AllowAny()])
+async def academic_admin_allocate_elective(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    eg_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            eg = ElectiveGroup.objects.filter(institution_id=ctx.inst_id, id=eg_id).first()
+            if eg is None:
+                raise NotFoundError("Elective group not found")
+            subject_code = str(payload.get("subject_code") or "").strip().upper()
+            if subject_code:
+                curr = list(eg.course_ids or [])
+                if subject_code not in curr:
+                    curr.append(subject_code)
+                eg.course_ids = curr
+                eg.save(update_fields=["course_ids", "updated_at"])
+            return {"ok": True, "id": str(eg.id), "course_ids": list(eg.course_ids or [])}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/enrollments", status_code=201, guards=[AllowAny()])
+async def academic_admin_enroll_student(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        name = str(payload.get("name") or "").strip()
+        email = str(payload.get("email") or "").strip().lower()
+        roll = str(payload.get("roll_no") or "").strip().upper()
+        if not name:
+            raise ValidationDomainError("Student name is required")
+        with tenant_atomic(ctx.inst_id):
+            prog = Programme.objects.filter(institution_id=ctx.inst_id).first()
+            if prog is None:
+                raise NotFoundError("No programme configured for this institution")
+            cnt = StudentRecord.objects.filter(institution_id=ctx.inst_id).count() + 1
+            stu = StudentRecord.objects.create(
+                institution_id=ctx.inst_id,
+                admission_number=f"ADM-2026-{cnt:04d}-{uuid.uuid4().hex[:4].upper()}",
+                roll_number=roll or f"CS26{cnt:03d}",
+                full_name=name,
+                email=email or f"stu{cnt}@cms.edu",
+                programme_id=prog.id,
+                department_id=prog.department_id,
+                admission_year=int(payload.get("admission_year") or timezone.now().year),
+                current_semester=int(payload.get("semester") or 1),
+            )
+            return {"ok": True, "id": str(stu.id), "roll_no": stu.roll_number}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post(
+    "/academic-admin/enrollments/bulk-import", status_code=201, guards=[AllowAny()]
+)
+async def academic_admin_bulk_import_enrollments(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        rows = list(payload.get("rows") or [])
+        imported = 0
+        with tenant_atomic(ctx.inst_id):
+            prog = Programme.objects.filter(institution_id=ctx.inst_id).first()
+            if prog is None:
+                raise NotFoundError("No programme configured for this institution")
+            base_cnt = StudentRecord.objects.filter(institution_id=ctx.inst_id).count()
+            cur_year = timezone.now().year
+            for idx, r in enumerate(rows[:100]):
+                nm = str(r.get("name") or "").strip()
+                if not nm:
+                    continue
+                n = base_cnt + idx + 1
+                StudentRecord.objects.create(
+                    institution_id=ctx.inst_id,
+                    admission_number=f"ADM-BLK-{n}-{uuid.uuid4().hex[:4].upper()}",
+                    roll_number=str(r.get("roll_no") or f"BLK26{n:03d}").upper(),
+                    full_name=nm,
+                    email=str(r.get("email") or f"bulk{n}@cms.edu").lower(),
+                    programme_id=prog.id,
+                    department_id=prog.department_id,
+                    admission_year=int(r.get("admission_year") or cur_year),
+                    current_semester=int(r.get("semester") or 1),
+                )
+                imported += 1
+        return {"ok": True, "imported": imported}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.patch("/academic-admin/students/{stu_id}/mapping", guards=[AllowAny()])
+async def academic_admin_update_student_mapping(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    stu_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        sid = UUID(stu_id)
+        with tenant_atomic(ctx.inst_id):
+            stu = StudentRecord.objects.filter(institution_id=ctx.inst_id, id=sid).first()
+            if stu is None:
+                stu = StudentRecord.objects.filter(institution_id=ctx.inst_id, user_id=sid).first()
+            if stu is not None and "semester" in payload:
+                stu.current_semester = int(payload["semester"])
+                stu.save(update_fields=["current_semester", "updated_at"])
+            target_key = str(stu.id) if stu else stu_id
+
+        def _mut(ext: dict[str, Any]) -> None:
+            sm = dict(ext.get("student_mappings") or {})
+            curr = dict(sm.get(target_key) or {})
+            if "section" in payload:
+                curr["section"] = str(payload["section"])
+            if "batch" in payload:
+                curr["batch"] = str(payload["batch"])
+            sm[target_key] = curr
+            ext["student_mappings"] = sm
+
+        update_portal_ext(ctx.inst_id, _mut)
+        return {"ok": True, "id": target_key}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/sections", status_code=201, guards=[AllowAny()])
+async def academic_admin_create_section(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        sec_name = str(payload.get("section") or "A").strip().upper()
+
+        def _mut(ext: dict[str, Any]) -> None:
+            secs = list(ext.get("sections") or [])
+            secs.append(
+                {
+                    "id": f"SEC-{len(secs) + 1}",
+                    "section": sec_name,
+                    "semester": int(payload.get("semester") or 5),
+                    "capacity": int(payload.get("capacity") or 60),
+                }
+            )
+            ext["sections"] = secs
+
+        update_portal_ext(ctx.inst_id, _mut)
+        return {"ok": True, "section": sec_name}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post(
+    "/academic-admin/calendar/events", status_code=201, guards=[AllowAny()]
+)
+async def academic_admin_create_calendar_event(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            raise ValidationDomainError("Event title is required")
+        with tenant_atomic(ctx.inst_id):
+            ay = (
+                AcademicYear.objects.filter(institution_id=ctx.inst_id, is_current=True).first()
+                or AcademicYear.objects.filter(institution_id=ctx.inst_id).first()
+            )
+            if ay is None:
+                ay = AcademicYear.objects.create(
+                    institution_id=ctx.inst_id,
+                    code="2026-27",
+                    name="AY 2026-27",
+                    start_date=date(2026, 7, 1),
+                    end_date=date(2027, 6, 30),
+                    is_current=True,
+                )
+            ev_type = str(payload.get("event_type") or "HOLIDAY").upper()
+            if ev_type not in AcademicCalendarEvent.EventType.values:
+                ev_type = AcademicCalendarEvent.EventType.OTHER
+            s_dt = date.fromisoformat(
+                str(payload.get("date") or payload.get("start_date") or str(timezone.now().date()))
+            )
+            e_dt = date.fromisoformat(str(payload.get("end_date") or str(s_dt)))
+            is_work = bool(
+                payload.get("is_working_day", ev_type != AcademicCalendarEvent.EventType.HOLIDAY)
+            )
+            ev = AcademicCalendarEvent.objects.create(
+                institution_id=ctx.inst_id,
+                academic_year=ay,
+                title=title,
+                event_type=ev_type,
+                start_date=s_dt,
+                end_date=e_dt,
+                is_working_day=is_work,
+                description=str(payload.get("description") or ""),
+            )
+            return {"ok": True, "id": str(ev.id)}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/calendar/publish", guards=[AllowAny()])
+async def academic_admin_publish_calendar(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        update_portal_ext(
+            ctx.inst_id,
+            lambda ext: ext.__setitem__("calendar_published", True),
+        )
+        return {"ok": True, "published": True}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/academic-admin/progression", guards=[AllowAny()])
+async def academic_admin_get_progression(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            stu_map = {
+                str(s.user_id): s
+                for s in StudentRecord.objects.filter(institution_id=ctx.inst_id)
+                if s.user_id
+            }
+            candidates = []
+            for r in StudentSemesterResult.objects.filter(institution_id=ctx.inst_id)[:40]:
+                stu = stu_map.get(str(r.student_user_id))
+                candidates.append(
+                    {
+                        "id": str(r.id),
+                        "student_user_id": str(r.student_user_id),
+                        "roll_no": stu.roll_number if stu else str(r.student_user_id),
+                        "name": stu.full_name if stu else "Student",
+                        "current_semester": stu.current_semester if stu else 1,
+                        "sgpa": float(r.sgpa),
+                        "cgpa": float(r.cgpa),
+                        "eligible": r.result_status == StudentSemesterResult.ResultStatus.PASS,
+                        "status": r.result_status.title(),
+                    }
+                )
+            history = [
+                {
+                    "id": str(pr.id),
+                    "student_user_id": str(pr.student_user_id),
+                    "from_semester": pr.from_semester,
+                    "to_semester": pr.to_semester,
+                    "outcome": pr.outcome.title(),
+                }
+                for pr in StudentProgression.objects.filter(institution_id=ctx.inst_id)[:30]
+            ]
+            return {"ok": True, "candidates": candidates, "history": history}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/progression/promote", guards=[AllowAny()])
+async def academic_admin_promote_students(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        from_sem = int(payload.get("from_semester") or 5)
+        promoted = 0
+        with tenant_atomic(ctx.inst_id):
+            ay = (
+                AcademicYear.objects.filter(institution_id=ctx.inst_id, is_current=True).first()
+                or AcademicYear.objects.filter(institution_id=ctx.inst_id).first()
+            )
+            prog = Programme.objects.filter(institution_id=ctx.inst_id).first()
+            if ay is None or prog is None:
+                raise NotFoundError("Academic year or programme not found")
+            passed_uids = set(
+                StudentSemesterResult.objects.filter(
+                    institution_id=ctx.inst_id,
+                    result_status=StudentSemesterResult.ResultStatus.PASS,
+                ).values_list("student_user_id", flat=True)
+            )
+            for s in StudentRecord.objects.filter(
+                institution_id=ctx.inst_id, current_semester=from_sem
+            ):
+                if s.user_id and s.user_id in passed_uids:
+                    s.current_semester = from_sem + 1
+                    s.save(update_fields=["current_semester", "updated_at"])
+                    StudentProgression.objects.get_or_create(
+                        institution_id=ctx.inst_id,
+                        student_user_id=s.user_id,
+                        academic_year=ay,
+                        from_semester=from_sem,
+                        defaults={
+                            "programme": prog,
+                            "to_semester": from_sem + 1,
+                            "outcome": StudentProgression.Outcome.PROMOTED,
+                            "evaluated_by_id": ctx.user.id,
+                        },
+                    )
+                    promoted += 1
+        return {"ok": True, "promoted": promoted}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.get("/academic-admin/requests", guards=[AllowAny()])
+async def academic_admin_list_requests(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        with tenant_atomic(ctx.inst_id):
+            reqs = [
+                {
+                    "id": str(g.id),
+                    "category": g.category,
+                    "subject": g.subject,
+                    "description": g.description,
+                    "status": g.status.title(),
+                    "resolution_notes": g.resolution_notes,
+                }
+                for g in GrievanceTicket.objects.filter(institution_id=ctx.inst_id).order_by(
+                    "-created_at"
+                )[:30]
+            ]
+            return {"ok": True, "requests": reqs}
+
+    return await sync_to_async(_run)()
+
+
+@academics_roles_router.post("/academic-admin/requests/{req_id}/decide", guards=[AllowAny()])
+async def academic_admin_decide_request(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    req_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        ctx = _acad_role_check(actor)
+        decision = str(payload.get("decision") or "Resolved").strip()
+        remarks = str(payload.get("remarks") or "").strip()
+        dec_up = decision.upper()
+        with tenant_atomic(ctx.inst_id):
+            g = GrievanceTicket.objects.filter(institution_id=ctx.inst_id, id=req_id).first()
+            if g is None:
+                raise NotFoundError("Academic request not found")
+            if "APPROV" in dec_up or "RESOLV" in dec_up:
+                g.status = GrievanceTicket.Status.RESOLVED
+                g.resolved_at = timezone.now()
+            elif "REJECT" in dec_up or "CLOS" in dec_up:
+                g.status = GrievanceTicket.Status.CLOSED
+                g.resolved_at = timezone.now()
+            else:
+                g.status = GrievanceTicket.Status.INVESTIGATING
+            g.resolution_notes = remarks or decision
+            g.save(update_fields=["status", "resolution_notes", "resolved_at", "updated_at"])
+            return {"ok": True, "id": str(g.id), "status": g.status.title()}
 
     return await sync_to_async(_run)()
 

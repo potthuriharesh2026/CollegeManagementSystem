@@ -77,9 +77,9 @@ export default function HodModuleView({
     case "Faculty Workload":
       return <HodWorkloadView data={data} />;
     case "Attendance Monitoring":
-      return <HodAttendanceView data={data} />;
+      return <HodAttendanceView data={data} onUpdated={onUpdated} />;
     case "Attendance Reports":
-      return <HodAttendanceView data={data} isReport />;
+      return <HodAttendanceView data={data} onUpdated={onUpdated} isReport />;
     case "Assignment and Assessment Monitoring":
       return <HodAssignmentsView data={data} />;
     case "Internal Marks Monitoring":
@@ -107,7 +107,7 @@ export default function HodModuleView({
     case "Department Inventory":
       return <HodLabsView data={data} isInventory />;
     case "Student Requests":
-      return <HodStudentRequestsView data={data} />;
+      return <HodStudentRequestsView data={data} onUpdated={onUpdated} />;
     case "Department Reports":
       return <HodReportsView data={data} />;
     default:

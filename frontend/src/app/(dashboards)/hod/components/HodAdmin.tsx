@@ -27,7 +27,6 @@ import {
   InlineFeedback,
   num,
   PageHeader,
-  PendingApiBanner,
   str,
 } from "@/app/(dashboards)/faculty/components/FacultyShared";
 
@@ -526,73 +525,196 @@ export function HodResourcesView({ data }: { data: FacultyRecord }) {
 export function HodLabsView({ data, isInventory }: { data: FacultyRecord; isInventory?: boolean }) {
   const subjects = asArray(data.subjects).filter((s) => str(s.type).toLowerCase().includes("lab") || str(s.type).toLowerCase().includes("pract"));
   const budgets = asArray(data.budget_requests);
+  const [labs, setLabs] = useState<FacultyRecord[]>([]);
+  const [inv, setInv] = useState<{ items: FacultyRecord[]; assets: FacultyRecord[]; purchase_orders: FacultyRecord[] }>({ items: [], assets: [], purchase_orders: [] });
+
+  useEffect(() => {
+    let active = true;
+    if (isInventory) {
+      boltFetch<{ items?: FacultyRecord[]; assets?: FacultyRecord[]; purchase_orders?: FacultyRecord[] }>("/api/hod/inventory")
+        .then((res) => {
+          if (active && res) setInv({ items: asArray(res.items), assets: asArray(res.assets), purchase_orders: asArray(res.purchase_orders) });
+        })
+        .catch(() => {});
+    } else {
+      boltFetch<{ laboratories?: FacultyRecord[] }>("/api/hod/laboratories")
+        .then((res) => {
+          if (active && res && Array.isArray(res.laboratories)) setLabs(res.laboratories);
+        })
+        .catch(() => {});
+    }
+    return () => { active = false; };
+  }, [isInventory]);
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHeader
         title={isInventory ? "Department Inventory" : "Laboratories"}
-        subtitle={isInventory ? "Equipment & lab procurement oversight" : "Department laboratory subjects and practical facilities"}
-        badge="API Pending"
+        subtitle={isInventory ? "Equipment, lab stock, purchase orders & procurement oversight" : "Department laboratory rooms, capacities, and practical subjects"}
+        readOnly
       />
-      <PendingApiBanner endpoints={["GET /api/hod/laboratories", "GET /api/hod/inventory"]} note="Lab subjects and budget requests load live; detailed asset/equipment registers await backend inventory endpoints." />
       {isInventory ? (
-        <SectionCard title={`Procurement & Budget Requests (${budgets.length})`}>
-          {budgets.length === 0 ? <EmptyState title="No procurement requests" description="No department budget items found." /> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>ID</th><th>Purpose</th><th>Amount</th><th>Status</th></tr></thead>
-                <tbody>
-                  {budgets.map((b) => (
-                    <tr key={str(b.id)}>
-                      <td className="tabular">{str(b.id)}</td>
-                      <td>{str(b.title || b.purpose)}</td>
-                      <td className="tabular">₹{num(b.amount).toLocaleString("en-IN")}</td>
-                      <td><StatusBadge value={b.status || "Pending"} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </SectionCard>
+        <div className="stack" style={{ gap: 16 }}>
+          <SectionCard title={`Lab Equipment & Inventory Stock (${inv.items.length})`}>
+            {inv.items.length === 0 ? <EmptyState title="No inventory items" description="Department inventory items will appear here." /> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>SKU</th><th>Item</th><th>Lab</th><th>On Hand</th><th>Reorder Level</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {inv.items.map((it) => (
+                      <tr key={str(it.id)}>
+                        <td className="tabular">{str(it.sku)}</td>
+                        <td><strong>{str(it.name)}</strong></td>
+                        <td>{str(it.lab_name)}</td>
+                        <td className="tabular">{num(it.quantity_on_hand)}</td>
+                        <td className="tabular">{num(it.reorder_level)}</td>
+                        <td><StatusBadge value={it.status || "Available"} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+          <SectionCard title={`Fixed Assets (${inv.assets.length}) · Purchase Orders (${inv.purchase_orders.length})`}>
+            {inv.assets.length === 0 && inv.purchase_orders.length === 0 ? <EmptyState title="No assets or POs" description="Registered assets and purchase orders will appear here." /> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Tag / PO</th><th>Name / Category</th><th>Value</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {inv.assets.map((a) => (
+                      <tr key={str(a.id)}>
+                        <td className="tabular">{str(a.asset_tag)}</td>
+                        <td><strong>{str(a.name)}</strong> ({str(a.category)})</td>
+                        <td className="tabular">₹{num(a.purchase_cost).toLocaleString("en-IN")}</td>
+                        <td><StatusBadge value={a.status || "Active"} /></td>
+                      </tr>
+                    ))}
+                    {inv.purchase_orders.map((po) => (
+                      <tr key={str(po.id)}>
+                        <td className="tabular">{str(po.po_number)}</td>
+                        <td>Purchase Order</td>
+                        <td className="tabular">₹{num(po.total_amount).toLocaleString("en-IN")}</td>
+                        <td><StatusBadge value={po.status || "Draft"} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+          <SectionCard title={`Procurement & Budget Requests (${budgets.length})`}>
+            {budgets.length === 0 ? <EmptyState title="No procurement requests" description="No department budget items found." /> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>ID</th><th>Purpose</th><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {budgets.map((b) => (
+                      <tr key={str(b.id)}>
+                        <td className="tabular">{str(b.id)}</td>
+                        <td>{str(b.title || b.purpose)}</td>
+                        <td className="tabular">₹{num(b.amount).toLocaleString("en-IN")}</td>
+                        <td><StatusBadge value={b.status || "Pending"} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </div>
       ) : (
-        <SectionCard title={`Laboratory Subjects (${subjects.length})`}>
-          {subjects.length === 0 ? <EmptyState title="No lab subjects found" description="No Laboratory subjects mapped to this department." /> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Code</th><th>Laboratory</th><th>Semester</th><th>Credits</th><th>Faculty</th></tr></thead>
-                <tbody>
-                  {subjects.map((s) => (
-                    <tr key={str(s.code)}>
-                      <td className="tabular"><strong>{str(s.code)}</strong></td>
-                      <td><span className="row" style={{ gap: 6 }}><FlaskConical size={13} /> {str(s.name)}</span></td>
-                      <td className="tabular">Sem {str(s.semester)}</td>
-                      <td className="tabular">{str(s.credits, "0")}</td>
-                      <td>{str(s.faculty_id)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </SectionCard>
+        <div className="stack" style={{ gap: 16 }}>
+          <SectionCard title={`Dedicated Laboratories (${labs.length})`}>
+            {labs.length === 0 ? <EmptyState title="No dedicated labs registered" description="Department labs registered in Campus Ops will appear here." /> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Code</th><th>Laboratory Name</th><th>Capacity</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {labs.map((lb) => (
+                      <tr key={str(lb.id)}>
+                        <td className="tabular"><strong>{str(lb.code)}</strong></td>
+                        <td><span className="row" style={{ gap: 6 }}><FlaskConical size={13} /> {str(lb.name)}</span></td>
+                        <td className="tabular">{num(lb.capacity)} seats</td>
+                        <td><StatusBadge value={lb.is_active ? "Active" : "Inactive"} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+          <SectionCard title={`Laboratory Subjects (${subjects.length})`}>
+            {subjects.length === 0 ? <EmptyState title="No lab subjects found" description="No Laboratory subjects mapped to this department." /> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Code</th><th>Laboratory</th><th>Semester</th><th>Credits</th><th>Faculty</th></tr></thead>
+                  <tbody>
+                    {subjects.map((s) => (
+                      <tr key={str(s.code)}>
+                        <td className="tabular"><strong>{str(s.code)}</strong></td>
+                        <td><span className="row" style={{ gap: 6 }}><FlaskConical size={13} /> {str(s.name)}</span></td>
+                        <td className="tabular">Sem {str(s.semester)}</td>
+                        <td className="tabular">{str(s.credits, "0")}</td>
+                        <td>{str(s.faculty_id)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </div>
       )}
     </div>
   );
 }
 
-/* ─── Student Requests ──────────────────────────────────────────────────── */
-export function HodStudentRequestsView({ data }: { data: FacultyRecord }) {
+/* ─── Student Requests (LIVE: POST /api/hod/student-requests/{id}/decide) ─ */
+export function HodStudentRequestsView({
+  data,
+  onUpdated,
+}: {
+  data: FacultyRecord;
+  onUpdated?: (msg: string) => void;
+}) {
   const requests = asArray(data.student_requests);
   const [selected, setSelected] = useState<FacultyRecord | null>(null);
+  const [decision, setDecision] = useState("Resolved");
   const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  async function submitDecision(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected) return;
+    const id = str(selected.id);
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await boltFetch<FacultyRecord>(`/api/hod/student-requests/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        body: JSON.stringify({ decision, remarks: note.trim() }),
+      });
+      if (res.ok === false || res.error) {
+        setErr(str(res.error, "Failed to update student request."));
+      } else {
+        setSelected(null);
+        setNotice(`Request ${id.slice(0, 8)} marked ${str(res.status, decision)}.`);
+        onUpdated?.(`Student request marked ${str(res.status, decision)}.`);
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : "Network error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <PageHeader title="Student Requests" subtitle="Department student requests and escalations" badge="API Pending (Decide)" />
-      <PendingApiBanner endpoints={["POST /api/hod/student-requests/{id}/decide"]} note="Requests load live from GET /api/hod/dashboard; responses await a dedicated HOD decision endpoint." />
-      <InlineFeedback success={notice} onClearSuccess={() => setNotice("")} />
+      <PageHeader title="Student Requests" subtitle="Department student requests and escalations" />
+      <InlineFeedback error={err} success={notice} onClearError={() => setErr("")} onClearSuccess={() => setNotice("")} />
       <SectionCard title={`Requests (${requests.length})`}>
         {requests.length === 0 ? <EmptyState title="No student requests" description="No open department student requests." /> : (
           <div className="table-wrap">
@@ -601,12 +723,12 @@ export function HodStudentRequestsView({ data }: { data: FacultyRecord }) {
               <tbody>
                 {requests.map((r) => (
                   <tr key={str(r.id)}>
-                    <td className="tabular">{str(r.id)}</td>
+                    <td className="tabular">{str(r.id).slice(0, 8)}</td>
                     <td className="tabular">{str(r.student_id)}</td>
                     <td><span className="pill info">{str(r.category)}</span></td>
                     <td>{str(r.description)}</td>
                     <td><StatusBadge value={r.status || "Open"} /></td>
-                    <td><button type="button" className="btn btn-sm" onClick={() => { setSelected(r); setNote(""); }}><MessageSquare size={12} /> Review</button></td>
+                    <td><button type="button" className="btn btn-sm" onClick={() => { setSelected(r); setNote(str(r.response, "")); setDecision("Resolved"); }}><MessageSquare size={12} /> Review</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -614,14 +736,22 @@ export function HodStudentRequestsView({ data }: { data: FacultyRecord }) {
           </div>
         )}
       </SectionCard>
-      <Modal open={Boolean(selected)} title={selected ? `Request ${str(selected.id)}` : "Request"} onClose={() => setSelected(null)}>
+      <Modal open={Boolean(selected)} title={selected ? `Request ${str(selected.id).slice(0, 8)}` : "Request"} onClose={() => setSelected(null)}>
         {selected && (
-          <form onSubmit={(e) => { e.preventDefault(); setSelected(null); setNotice("Remarks validated in-session preview only — NOT saved to backend."); }} className="stack" style={{ gap: 12 }}>
+          <form onSubmit={submitDecision} className="stack" style={{ gap: 12 }}>
             <div className="text-muted" style={{ fontSize: 13 }}>{str(selected.description)}</div>
+            <div className="field">
+              <label htmlFor="hsr-dec">Decision</label>
+              <select id="hsr-dec" value={decision} onChange={(e) => setDecision(e.target.value)}>
+                <option value="Resolved">Resolve Request</option>
+                <option value="Investigating">Mark Under Review</option>
+                <option value="Closed">Close / Reject</option>
+              </select>
+            </div>
             <div className="field"><label htmlFor="hsr-note">HOD Remarks</label><textarea id="hsr-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} required /></div>
             <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button>
-              <button type="submit" className="btn btn-primary">Validate Preview</button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? "Saving..." : "Submit Decision"}</button>
             </div>
           </form>
         )}

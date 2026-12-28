@@ -724,8 +724,18 @@ async def naac_verify_evidence(
             if ev is None:
                 raise NotFoundError("Evidence not found")
             ev.verified = "verif" in st or "approv" in st
-            ev.verified_by_user_id = ctx.user.id
-            ev.save(update_fields=["verified", "verified_by_user_id", "updated_at"])
+            ev.save(update_fields=["verified", "updated_at"])
+
+        def _mut(ext: dict[str, Any]) -> None:
+            nmap = dict(ext.get("naac_decisions") or {})
+            nmap[str(ev_id)] = {
+                "status": "Verified" if ev.verified else "Rejected",
+                "decided_by": str(ctx.user.id),
+                "decided_at": timezone.now().isoformat(),
+            }
+            ext["naac_decisions"] = nmap
+
+        update_portal_ext(ctx.inst_id, _mut)
         return {"ok": True}
 
     return await sync_to_async(_run)()
