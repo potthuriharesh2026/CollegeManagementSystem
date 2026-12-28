@@ -65,6 +65,7 @@ import SuperAdminOverview from "@/app/(dashboards)/super-admin/components/SuperA
 import NonTeachingOverview from "@/app/(dashboards)/non-teaching/components/NonTeachingOverview";
 import FacultyAttendance from "@/app/(dashboards)/faculty/components/FacultyAttendance";
 import FacultyModuleView, { CUSTOM_FACULTY_MODULES } from "@/app/(dashboards)/faculty/components/FacultyModuleView";
+import HodModuleView, { CUSTOM_HOD_MODULES } from "@/app/(dashboards)/hod/components/HodModuleView";
 import {
   MODULE_SECTIONS,
   MODULE_ROW_FILTERS,
@@ -368,6 +369,7 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
   const isCustomStudentLibrary = role === "student" && active === "Library Management";
   const isFacultyAttendance = role === "faculty" && active === "Attendance Management";
   const isCustomFacultyModule = role === "faculty" && CUSTOM_FACULTY_MODULES.has(active);
+  const isCustomHodModule = role === "hod" && CUSTOM_HOD_MODULES.has(active);
   const isWeeklyTimetable =
     active === "Timetable" ||
     active === "Class Timetable" ||
@@ -685,6 +687,12 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
                   data={data}
                   onUpdated={(msg) => { setToast(msg); load(); }}
                   navigate={(mod) => setActive(mod)}
+                />
+              ) : isCustomHodModule ? (
+                <HodModuleView
+                  active={active}
+                  data={data}
+                  onUpdated={(msg) => { setToast(msg); load(); }}
                 />
               ) : isWeeklyTimetable ? (
                 <div className="stack" style={{ gap: 16 }}>
