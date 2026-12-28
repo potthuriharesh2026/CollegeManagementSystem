@@ -51,6 +51,11 @@ import StudentResults from "@/app/(dashboards)/student/components/StudentResults
 import StudentTransport from "@/app/(dashboards)/student/components/StudentTransport";
 import StudentHostel from "@/app/(dashboards)/student/components/StudentHostel";
 import StudentLibrary from "@/app/(dashboards)/student/components/StudentLibrary";
+import StudentAcademics from "@/app/(dashboards)/student/components/StudentAcademics";
+import StudentCertificates from "@/app/(dashboards)/student/components/StudentCertificates";
+import StudentNotifications from "@/app/(dashboards)/student/components/StudentNotifications";
+import StudentRequests from "@/app/(dashboards)/student/components/StudentRequests";
+import StudentSettings from "@/app/(dashboards)/student/components/StudentSettings";
 import WeeklyTimetable from "@/components/shared/WeeklyTimetable";
 import FacultyOverview from "@/app/(dashboards)/faculty/components/FacultyOverview";
 import HodOverview from "@/app/(dashboards)/hod/components/HodOverview";
@@ -368,6 +373,11 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
   const isCustomStudentTransport = role === "student" && active === "Transport Management";
   const isCustomStudentHostel = role === "student" && active === "Hostel Management";
   const isCustomStudentLibrary = role === "student" && active === "Library Management";
+  const isCustomStudentAcademics = role === "student" && active === "Academic Management";
+  const isCustomStudentCertificates = role === "student" && active === "Certificates and Documents";
+  const isCustomStudentNotifications = role === "student" && active === "Notifications";
+  const isCustomStudentRequests = role === "student" && active === "Requests and Complaints";
+  const isCustomStudentSettings = role === "student" && active === "Settings";
   const isFacultyAttendance = role === "faculty" && active === "Attendance Management";
   const isCustomFacultyModule = role === "faculty" && CUSTOM_FACULTY_MODULES.has(active);
   const isCustomHodModule = role === "hod" && CUSTOM_HOD_MODULES.has(active);
@@ -672,6 +682,16 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
                   }}
                   navigate={(mod) => setActive(mod)}
                 />
+              ) : isCustomStudentAcademics ? (
+                <StudentAcademics data={data} />
+              ) : isCustomStudentCertificates ? (
+                <StudentCertificates data={data} onUpdated={(msg) => { setToast(msg); load(); }} />
+              ) : isCustomStudentNotifications ? (
+                <StudentNotifications data={data} onUpdated={(msg) => { setToast(msg); load(); }} navigate={(mod) => setActive(mod)} />
+              ) : isCustomStudentRequests ? (
+                <StudentRequests data={data} onUpdated={(msg) => { setToast(msg); load(); }} />
+              ) : isCustomStudentSettings ? (
+                <StudentSettings data={data} onUpdated={(msg) => { setToast(msg); load(); }} navigate={(mod) => setActive(mod)} />
               ) : isFacultyAttendance ? (
                 <>
                   <div className="cms-page-head">
