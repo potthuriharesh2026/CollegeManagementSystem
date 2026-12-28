@@ -164,14 +164,6 @@ export default function LoginPage() {
 
             <div className="row" style={{ fontSize: 12.5 }}>
               <span className="text-muted">Role-scoped routing enforced</span>
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ border: "none", padding: 0, cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "var(--color-accent)" }}
-                onClick={() => setInfo(SHOW_DEMO_CREDENTIALS ? "Demo accounts use password demo123. Click Demo Credentials below to select any role." : "Contact the administration office to reset your password.")}
-              >
-                Forgot password?
-              </button>
             </div>
 
             <button type="submit" className="btn btn-primary" style={{ width: "100%", height: 40 }} disabled={busy}>

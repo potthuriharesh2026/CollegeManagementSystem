@@ -62,6 +62,7 @@ import ParentOverview from "@/app/(dashboards)/parent/components/ParentOverview"
 import SuperAdminOverview from "@/app/(dashboards)/super-admin/components/SuperAdminOverview";
 import NonTeachingOverview from "@/app/(dashboards)/non-teaching/components/NonTeachingOverview";
 import FacultyAttendance from "@/app/(dashboards)/faculty/components/FacultyAttendance";
+import FacultyModuleView, { CUSTOM_FACULTY_MODULES } from "@/app/(dashboards)/faculty/components/FacultyModuleView";
 import {
   MODULE_SECTIONS,
   MODULE_ROW_FILTERS,
@@ -364,6 +365,7 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
   const isCustomStudentHostel = role === "student" && active === "Hostel Management";
   const isCustomStudentLibrary = role === "student" && active === "Library Management";
   const isFacultyAttendance = role === "faculty" && active === "Attendance Management";
+  const isCustomFacultyModule = role === "faculty" && CUSTOM_FACULTY_MODULES.has(active);
   const isWeeklyTimetable =
     active === "Timetable" ||
     active === "Class Timetable" ||
@@ -674,6 +676,13 @@ export default function DashboardShell({ title, role, apiBase, modules, actions 
                   </div>
                   <FacultyAttendance data={data} onUpdated={(msg) => { setToast(msg); load(); }} />
                 </>
+              ) : isCustomFacultyModule ? (
+                <FacultyModuleView
+                  active={active}
+                  data={data}
+                  onUpdated={(msg) => { setToast(msg); load(); }}
+                  navigate={(mod) => setActive(mod)}
+                />
               ) : isWeeklyTimetable ? (
                 <div className="stack" style={{ gap: 16 }}>
                   <div className="cms-page-head">
