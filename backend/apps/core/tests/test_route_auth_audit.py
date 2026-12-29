@@ -8,8 +8,13 @@ from config.api import api
 EXPLICIT_PUBLIC_PATHS = frozenset(
     {
         "/",
+        "/api/status",
         "/health",
         "/ready",
+        "/login",
+        "/logout",
+        "/password-reset",
+        "/api/auth/login",
         "/api/v1/meta",
         "/api/v1/auth/login",
         "/api/v1/auth/refresh",
@@ -23,7 +28,10 @@ EXPLICIT_PUBLIC_PATHS = frozenset(
 
 
 def _has_auth_dependency(handler: object) -> bool:
-    """Return True when the endpoint signature enforces auth/permission via Depends or actor."""
+    """Return True when the endpoint enforces auth/permission via Depends, actor, or web guard."""
+    mod = getattr(handler, "__module__", "")
+    if mod.startswith("apps.web.pages."):
+        return True
     sig = inspect.signature(handler)  # type: ignore[arg-type]
     for param_name, param in sig.parameters.items():
         if param_name == "actor":

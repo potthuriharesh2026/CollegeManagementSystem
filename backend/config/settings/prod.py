@@ -36,6 +36,15 @@ if S3_ACCESS_KEY_ID == "minioadmin" or S3_SECRET_ACCESS_KEY == "minioadmin":  # 
         "Default MinIO credentials must not be used in production."
     )
 
+if globals().get("DEMO_AUTH_ENABLED", False):
+    raise ImproperlyConfigured("DEMO_AUTH_ENABLED must be False in production.")
+
+if globals().get("USE_FIXTURE_PROVIDERS", False):
+    raise ImproperlyConfigured("USE_FIXTURE_PROVIDERS must be False in production.")
+
+if not globals().get("DATABASES"):
+    raise ImproperlyConfigured("DATABASES must be configured in production.")
+
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", default=True)  # noqa: F405
 SECURE_BROWSER_XSS_FILTER = True

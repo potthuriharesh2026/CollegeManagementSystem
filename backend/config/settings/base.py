@@ -105,6 +105,7 @@ INSTALLED_APPS = [
     "apps.alumni",
     "apps.accreditation",
     "apps.portal",
+    "apps.web",
 ]
 
 MIDDLEWARE = [

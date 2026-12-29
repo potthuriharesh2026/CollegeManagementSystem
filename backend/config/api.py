@@ -87,7 +87,7 @@ api = BoltAPI(
 register_health_checks(api)
 
 
-@api.get("/", guards=[AllowAny()], tags=["platform"])
+@api.get("/api/status", guards=[AllowAny()], tags=["platform"])
 async def api_root() -> ApiRootOut:
     """Return service status and discovery URLs."""
     return ApiRootOut(
@@ -147,3 +147,15 @@ api.include_router(grad_router)
 api.include_router(alumni_router)
 api.include_router(accred_router)
 api.include_router(portal_router)
+
+# Server-rendered Django template web UI routers (middleware scoped ONLY to web routes).
+from apps.web.pages.auth import auth_web_router  # noqa: E402
+from apps.web.pages.faculty_hod import faculty_web_router, hod_web_router  # noqa: E402
+from apps.web.pages.roles import other_roles_web_router  # noqa: E402
+from apps.web.pages.student import student_web_router  # noqa: E402
+
+api.include_router(auth_web_router)
+api.include_router(student_web_router)
+api.include_router(faculty_web_router)
+api.include_router(hod_web_router)
+api.include_router(other_roles_web_router)

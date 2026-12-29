@@ -1,0 +1,12 @@
+{% extends "web/base.html" %}
+{% block title %}Page Not Found — College Management System{% endblock %}
+{% block body %}
+<main id="main-content" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--color-bg);">
+  <div style="max-width:460px;width:100%;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-xl);padding:32px;text-align:center;box-shadow:var(--shadow-sm);">
+    <div style="font-size:42px;font-weight:700;color:var(--color-primary);">404</div>
+    <h1 style="font-size:20px;margin:8px 0;color:var(--color-text);">{{ title|default:"Page Not Found" }}</h1>
+    <p style="font-size:14px;color:var(--color-text-secondary);margin:0 0 20px;">{{ message|default:"The page you requested could not be found." }}</p>
+    <a href="/" style="display:inline-block;padding:9px 18px;border-radius:var(--radius-sm);background:var(--color-primary);color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Return home</a>
+  </div>
+</main>
+{% endblock %}

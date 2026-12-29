@@ -1,0 +1,54 @@
+<section class="card cms-table-card">
+  {% if section.title %}
+  <div class="row" style="margin-bottom:14px;">
+    <div>
+      <h2 class="card-title">{{ section.title }}</h2>
+      {% if section.subtitle %}
+      <p class="text-muted" style="margin:2px 0 0;">{{ section.subtitle }}</p>
+      {% endif %}
+    </div>
+    {% if section.badge %}
+    <span class="cms-pill cms-pill-info">{{ section.badge }}</span>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if section.rows %}
+  <div class="table-scroll">
+    <table class="cms-table">
+      <thead>
+        <tr>
+          {% for col in section.columns %}
+          <th scope="col">{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in section.rows %}
+        <tr>
+          {% for cell in row %}
+          <td>
+            {% if forloop.last and cell == "Active" or forloop.last and cell == "Verified" or forloop.last and cell == "Approved" or forloop.last and cell == "Paid" or forloop.last and cell == "Safe" or forloop.last and cell == "Eligible" or forloop.last and cell == "PASS" or forloop.last and cell == "Published" or forloop.last and cell == "Released" or forloop.last and cell == "Cleared" or forloop.last and cell == "Good" or forloop.last and cell == "Available" or forloop.last and cell == "Completed" or forloop.last and cell == "HOD Verified" or forloop.last and cell == "Operational" or forloop.last and cell == "On Route" %}
+              <span class="cms-pill cms-pill-success">{{ cell }}</span>
+            {% elif forloop.last and cell == "Pending" or forloop.last and cell == "In Review" or forloop.last and cell == "Scheduled" or forloop.last and cell == "Waiting" or forloop.last and cell == "Draft" or forloop.last and cell == "Unread" or forloop.last and cell == "On Track" or forloop.last and cell == "Requested" or forloop.last and cell == "Pending Return" or forloop.last and cell == "Pending Book Return" or forloop.last and cell == "Pending Signature" or forloop.last and cell == "In Progress" or forloop.last and cell == "Pending Marking" or forloop.last and cell == "On Leave" %}
+              <span class="cms-pill cms-pill-warning">{{ cell }}</span>
+            {% elif forloop.last and cell == "Rejected" or forloop.last and cell == "Failed" or forloop.last and cell == "Overdue" or forloop.last and cell == "At-Risk" or forloop.last and cell == "High" or forloop.last and cell == "Returned for Revision" %}
+              <span class="cms-pill cms-pill-danger">{{ cell }}</span>
+            {% elif forloop.last and cell == "Submitted" or forloop.last and cell == "Issued" or forloop.last and cell == "Read" or forloop.last and cell == "Lab" or forloop.last and cell == "Allocated" or forloop.last and cell == "Saved" or forloop.last and cell == "Sent" or forloop.last and cell == "Evaluated" or forloop.last and cell == "Attendance Marked" or forloop.last and cell == "Applied" or forloop.last and cell == "Returned" %}
+              <span class="cms-pill cms-pill-info">{{ cell }}</span>
+            {% else %}
+              {{ cell }}
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="cms-empty-state">
+    {{ section.empty_text|default:"No records available yet." }}
+  </div>
+  {% endif %}
+</section>

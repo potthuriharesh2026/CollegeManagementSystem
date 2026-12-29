@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}College Management System{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/web/img/icon.svg">
+  <link rel="stylesheet" href="/static/web/css/fonts.css">
+  <link rel="stylesheet" href="/static/web/css/tokens.css">
+  <link rel="stylesheet" href="/static/web/css/globals.css">
+  <link rel="stylesheet" href="/static/web/css/web.css">
+  {% block extra_css %}{% endblock %}
+  <script defer src="/static/web/vendor/htmx.min.js"></script>
+  <script defer src="/static/web/vendor/alpine.min.js"></script>
+  <script defer src="/static/web/js/app.js"></script>
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  {% block body %}{% endblock %}
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

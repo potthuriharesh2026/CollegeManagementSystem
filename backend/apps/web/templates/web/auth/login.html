@@ -1,0 +1,146 @@
+{% extends "web/base.html" %}
+
+{% block title %}Sign in — College Management System{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="/static/web/css/login.css">
+{% endblock %}
+
+{% block body %}
+<div class="auth-shell" x-data="{ showPw: false, showDemos: false, email: '{{ prefill_email|default:'' }}', password: '' }">
+  <aside class="auth-aside">
+    <div class="auth-brand">
+      <div class="auth-logo-mark">
+        <img src="/static/web/img/icon.svg" alt="" width="24" height="24">
+      </div>
+      <div>
+        <div class="auth-brand-title">College Management System</div>
+        <div class="auth-brand-sub">Enterprise Institutional Administration</div>
+      </div>
+    </div>
+
+    <div class="auth-aside-body">
+      <div class="auth-eyebrow">
+        <span>Academic Session 2026–2027</span>
+      </div>
+      <h2 class="auth-headline">
+        Unified academic, examination, finance, and accreditation portal.
+      </h2>
+      <p class="auth-lead">
+        Role-based access controls enforce strict authority boundaries across academics,
+        examinations, student welfare, accounts, library circulation, and NAAC quality audits.
+      </p>
+      <div class="auth-feature-grid">
+        <div class="auth-feature-card">
+          <div class="auth-feature-val">12</div>
+          <div class="auth-feature-lbl">Role Portals</div>
+        </div>
+        <div class="auth-feature-card">
+          <div class="auth-feature-val">21</div>
+          <div class="auth-feature-lbl">Core Modules</div>
+        </div>
+        <div class="auth-feature-card">
+          <div class="auth-feature-val">RBAC</div>
+          <div class="auth-feature-lbl">Full Audit Trail</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-aside-foot">
+      <span>Institutional Single Sign-In</span>
+      <span>All actions logged and audited</span>
+    </div>
+  </aside>
+
+  <main id="main-content" class="auth-main">
+    <div class="auth-card">
+      <div style="margin-bottom:22px;">
+        <h1 class="page-title" style="font-size:22px;margin:0 0 6px;">Sign in to your account</h1>
+        <p style="font-size:13px;color:var(--color-text-secondary);margin:0;">
+          Enter your institutional email and password to access your portal.
+        </p>
+      </div>
+
+      {% if error %}
+      <div class="alert-banner alert-error" role="alert">{{ error }}</div>
+      {% endif %}
+      {% if info %}
+      <div class="alert-banner alert-info" role="status">{{ info }}</div>
+      {% endif %}
+
+      <form method="post" action="/login" style="display:grid;gap:14px;">
+        {% csrf_token %}
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:500;">
+          <span>Institutional Email</span>
+          <input
+            type="email"
+            name="email"
+            x-model="email"
+            required
+            autocomplete="username"
+            placeholder="name@cms.edu"
+            style="padding:10px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-md);font-size:14px;"
+          >
+        </label>
+
+        <label style="display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:500;">
+          <span>Password</span>
+          <div style="position:relative;display:flex;align-items:center;">
+            <input
+              :type="showPw ? 'text' : 'password'"
+              type="password"
+              name="password"
+              x-model="password"
+              required
+              autocomplete="current-password"
+              placeholder="Enter your password"
+              style="width:100%;padding:10px 64px 10px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-md);font-size:14px;"
+            >
+            <button
+              type="button"
+              @click="showPw = !showPw"
+              style="position:absolute;right:8px;background:none;border:none;color:var(--color-text-secondary);font-size:12px;cursor:pointer;padding:4px 6px;"
+              x-text="showPw ? 'Hide' : 'Show'"
+            >Show</button>
+          </div>
+        </label>
+
+        <button
+          type="submit"
+          style="width:100%;padding:11px;border:none;border-radius:var(--radius-md);background:var(--color-primary);color:#fff;font-size:14px;font-weight:600;cursor:pointer;"
+        >Sign in</button>
+      </form>
+
+      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+        <a href="/password-reset" style="color:var(--color-primary);text-decoration:none;font-weight:500;">Forgot password?</a>
+        {% if show_demo_credentials %}
+        <button
+          type="button"
+          @click="showDemos = !showDemos"
+          style="background:none;border:none;color:var(--color-accent);font-weight:600;cursor:pointer;font-size:12px;"
+        >Demo Accounts</button>
+        {% endif %}
+      </div>
+
+      {% if show_demo_credentials %}
+      <div x-show="showDemos" x-cloak style="margin-top:14px;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-subtle);">
+        <div style="font-size:11px;font-weight:600;color:var(--color-text-secondary);margin-bottom:8px;text-transform:uppercase;">
+          Development Demo Credentials (nodb mode only)
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;">
+          {% for acc in demo_accounts %}
+          <button
+            type="button"
+            @click="email='{{ acc.email }}'; password='{{ acc.password }}';"
+            style="text-align:left;padding:6px 8px;border:1px solid var(--color-border);border-radius:6px;background:#fff;cursor:pointer;font-size:11px;"
+          >
+            <div style="font-weight:600;color:var(--color-text);">{{ acc.role_label }}</div>
+            <div style="color:var(--color-text-secondary);">{{ acc.email }}</div>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </main>
+</div>
+{% endblock %}

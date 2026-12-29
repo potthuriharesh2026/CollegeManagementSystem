@@ -1,0 +1,48 @@
+<section class="card">
+  <div style="margin-bottom:14px;">
+    <h2 class="card-title">{{ form.title }}</h2>
+    {% if form.description %}
+    <p class="text-muted" style="margin:3px 0 0;">{{ form.description }}</p>
+    {% endif %}
+  </div>
+  <form method="post" action="{{ form.action_url }}" class="stack" style="gap:14px;">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="{{ form.action }}">
+    <div class="cms-form-grid">
+      {% for field in form.fields %}
+      <label class="cms-field">
+        <span class="cms-field-label">{{ field.label }}{% if field.required %}<span class="cms-req">*</span>{% endif %}</span>
+        {% if field.type == "select" %}
+        <select name="{{ field.name }}" class="cms-input" {% if field.required %}required{% endif %}>
+          {% for opt in field.options %}
+          <option value="{{ opt }}" {% if field.default == opt %}selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+        {% elif field.type == "textarea" %}
+        <textarea
+          name="{{ field.name }}"
+          rows="2"
+          class="cms-input cms-textarea"
+          {% if field.required %}required{% endif %}
+          placeholder="{{ field.placeholder|default:'' }}"
+        >{{ field.default|default:"" }}</textarea>
+        {% else %}
+        <input
+          type="{{ field.type|default:'text' }}"
+          name="{{ field.name }}"
+          value="{{ field.default|default:'' }}"
+          class="cms-input"
+          {% if field.required %}required{% endif %}
+          placeholder="{{ field.placeholder|default:'' }}"
+        >
+        {% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    <div>
+      <button type="submit" class="btn btn-primary">
+        {{ form.submit_label|default:"Submit" }}
+      </button>
+    </div>
+  </form>
+</section>
