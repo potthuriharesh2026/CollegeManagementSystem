@@ -1,5 +1,17 @@
 {% extends "base/dashboard_base.html" %}
-{% block title %}{{ dashboard_title }} - College Management System{% endblock %}
+{% load static %}
+{% block title %}{{ dashboard_title }} — College Management System{% endblock %}
 {% block content %}
-<div class="card"><p class="text-muted">Loading {{ dashboard_title }}...</p></div>
+<div class="stack">
+  <div class="card"><div class="skeleton" style="width:42%;height:26px;margin-bottom:10px;"></div><div class="skeleton" style="width:68%;"></div></div>
+  <div class="kpi-grid">
+    <div class="kpi-card"><div class="skeleton" style="width:50%;"></div><div class="skeleton" style="width:35%;height:26px;"></div></div>
+    <div class="kpi-card"><div class="skeleton" style="width:50%;"></div><div class="skeleton" style="width:35%;height:26px;"></div></div>
+    <div class="kpi-card"><div class="skeleton" style="width:50%;"></div><div class="skeleton" style="width:35%;height:26px;"></div></div>
+    <div class="kpi-card"><div class="skeleton" style="width:50%;"></div><div class="skeleton" style="width:35%;height:26px;"></div></div>
+  </div>
+</div>
+{% endblock %}
+{% block dashboard_js %}
+<script src="{% static 'js/dashboards/exam-controller.js' %}"></script>
 {% endblock %}

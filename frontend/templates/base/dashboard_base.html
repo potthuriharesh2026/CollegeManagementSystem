@@ -13,7 +13,6 @@
     <main class="cms-content" id="cmsContent">
       {% block content %}{% endblock %}
     </main>
-    {% include "layouts/footer.html" %}
   </div>
 </div>
 
@@ -36,6 +35,6 @@
 {% block extra_js %}
 {{ modules|json_script:"cms-modules-data" }}
 {{ module_endpoints|json_script:"cms-endpoints-data" }}
-<script src="{% static 'js/core/app.js' %}"></script>
 {% block dashboard_js %}{% endblock %}
+<script src="{% static 'js/core/app.js' %}"></script>
 {% endblock %}

@@ -176,6 +176,45 @@
     var ay = payload.academic_year || (payload.student && payload.student.academic_year);
     if (ay) document.getElementById("cmsAyPill").textContent = "AY " + ay;
 
+    // Allow notifications badge update from any dashboard or custom renderer
+    var notifs = payload.notifications || payload.announcements || payload.notices || [];
+    if (Array.isArray(notifs)) {
+      var badge = document.getElementById("cmsNotifCount");
+      var list = document.getElementById("cmsNotifList");
+      badge.textContent = String(notifs.length);
+      badge.style.display = notifs.length > 0 ? "grid" : "none";
+      list.innerHTML = notifs.length ? notifs.map(function (n) {
+        return "<button type='button' class='list-item' style='margin-bottom:6px;flex-direction:column;align-items:flex-start;gap:2px;'>" +
+          "<strong style='font-size:12.5px;color:var(--color-text);'>" + esc(n.title) + "</strong>" +
+          "<span class='text-muted' style='font-size:12px;'>" + esc(n.message) + "</span></button>";
+      }).join("") : "<p class='text-muted' style='padding:10px;margin:0;'>No notifications.</p>";
+      list.querySelectorAll("button").forEach(function (b) {
+        b.onclick = function () {
+          closeDropdowns();
+          var nMod = modules.find(function (m) { return m.toLowerCase().indexOf("notif") >= 0; });
+          if (nMod) loadModule(nMod);
+        };
+      });
+    }
+
+    if (typeof window.cmsModuleRenderer === "function") {
+      window.cmsModuleRenderer(activeModule, payload, {
+        container: container,
+        esc: esc,
+        pretty: pretty,
+        statusClass: statusClass,
+        openModal: openModal,
+        closeModal: closeModal,
+        showToast: showToast,
+        navigate: loadModule,
+        refresh: function () { return loadModule(activeModule); },
+        applySearchFilter: applySearchFilter,
+        roleLabel: roleLabel,
+      });
+      applySearchFilter();
+      return;
+    }
+
     var html = "<div class='cms-page-head'><div><h1 class='page-title'>" + esc(activeModule) +
       "</h1><p class='text-muted' style='margin:2px 0 0;'>" + esc(activeModule) + " module of the " + esc(roleLabel) +
       " dashboard.</p></div><span class='badge'>Live Data</span></div>";
@@ -200,26 +239,6 @@
     }
     container.innerHTML = html;
     applySearchFilter();
-
-    var notifs = payload.notifications || payload.announcements || payload.notices || [];
-    if (Array.isArray(notifs)) {
-      var badge = document.getElementById("cmsNotifCount");
-      var list = document.getElementById("cmsNotifList");
-      badge.textContent = String(notifs.length);
-      badge.style.display = notifs.length > 0 ? "grid" : "none";
-      list.innerHTML = notifs.length ? notifs.map(function (n) {
-        return "<button type='button' class='list-item' style='margin-bottom:6px;flex-direction:column;align-items:flex-start;gap:2px;'>" +
-          "<strong style='font-size:12.5px;color:var(--color-text);'>" + esc(n.title) + "</strong>" +
-          "<span class='text-muted' style='font-size:12px;'>" + esc(n.message) + "</span></button>";
-      }).join("") : "<p class='text-muted' style='padding:10px;margin:0;'>No notifications.</p>";
-      list.querySelectorAll("button").forEach(function (b) {
-        b.onclick = function () {
-          closeDropdowns();
-          var nMod = modules.find(function (m) { return m.toLowerCase().indexOf("notif") >= 0; });
-          if (nMod) loadModule(nMod);
-        };
-      });
-    }
   }
 
   async function loadModule(mod) {
@@ -339,7 +358,6 @@
     localStorage.setItem(collapseKey, collapsed ? "1" : "0");
   };
   document.getElementById("cmsMobileMenuBtn").onclick = function () { setMobileMenu(true); };
-  document.getElementById("cmsSidebarCloseBtn").onclick = function () { setMobileMenu(false); };
   document.getElementById("cmsSidebarOverlay").onclick = function () { setMobileMenu(false); };
 
   loadModule(activeModule);
