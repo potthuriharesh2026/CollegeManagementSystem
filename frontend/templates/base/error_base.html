@@ -1,0 +1,11 @@
+{% extends "base/base.html" %}
+{% block body %}
+<main class="main" style="margin:64px auto;max-width:480px;padding:0 16px;">
+  <div class="card" style="text-align:center;">
+    {% block content %}{% endblock %}
+    <div style="margin-top:18px;">
+      <a href="/login/" class="btn btn-primary">Go to Login</a>
+    </div>
+  </div>
+</main>
+{% endblock %}
