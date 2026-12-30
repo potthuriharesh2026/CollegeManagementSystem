@@ -197,12 +197,6 @@ def _build_attendance_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
         pct = round((att / cond) * 100, 1) if cond > 0 else 100.0
         total_cond += cond
         total_att += att
-        needed = 0
-        while cond > 0 and ((att + needed) / (cond + needed)) * 100 < 75.0:
-            needed += 1
-        safe = 0
-        while cond > 0 and (att / (cond + safe + 1)) * 100 >= 75.0:
-            safe += 1
         records.append(
             {
                 "subject_code": course.code,
@@ -221,8 +215,6 @@ def _build_attendance_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
                 if pct < 75.0
                 else ("Borderline" if pct < 80.0 else "Satisfactory"),
                 "shortage": pct < 75.0,
-                "classes_needed": needed,
-                "safe_misses": safe,
                 "consecutive_absences": 0,
                 "last_marked_at": sessions_out[0]["recorded_at"] if sessions_out else None,
             }
@@ -242,10 +234,7 @@ def _build_attendance_payload(ctx: PortalCtx, uid: UUID) -> dict[str, Any]:
             "id": f"ALT-{r['subject_code']}",
             "severity": "danger",
             "title": f"Low attendance in {r['subject_code']}",
-            "message": (
-                f"{r['percentage']}% attended. "
-                f"Attend next {r['classes_needed']} class(es) to reach 75%."
-            ),
+            "message": f"{r['percentage']}% attended (below 75% requirement).",
             "subject_code": r["subject_code"],
         }
         for r in records

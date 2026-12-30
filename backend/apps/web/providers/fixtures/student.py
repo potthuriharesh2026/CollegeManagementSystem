@@ -68,7 +68,7 @@ def get_student_section(
             "page_title": "Student Dashboard",
             "subtitle": "B.Tech CSE · Semester V · Section A · Roll No. 24CSE042",
             "kpis": [
-                {"label": "Overall Attendance", "value": "88.4%", "sub": "Target minimum: 75%"},
+                {"label": "Overall Attendance", "value": "88.4%", "sub": "Minimum required: 75%"},
                 {"label": "Current CGPA", "value": "8.62", "sub": "SGPA Sem IV: 8.75"},
                 {"label": "Pending Fees", "value": "₹0", "sub": "Semester V cleared"},
                 {"label": "Active Assignments", "value": "3", "sub": "1 due within 48 hours"},
@@ -206,22 +206,21 @@ def get_student_section(
     if sec == "attendance":
         return {
             "page_title": "Attendance Management",
-            "subtitle": "Subject-wise attendance tracking and target calculator.",
+            "subtitle": "Subject-wise attendance tracking and summary.",
             "kpis": [
                 {"label": "Overall", "value": "88.4%", "sub": "152 / 172 classes"},
                 {"label": "Below 75%", "value": "0", "sub": "All subjects eligible"},
             ],
-            "attendance_calc": {"attended": 152, "total": 172},
             "sections": [
                 {
                     "title": "Subject-wise Attendance",
                     "columns": ["Code", "Course", "Attended", "Total", "Percentage", "Status"],
                     "rows": [
-                        ["CS301", "Database Systems", "34", "38", "89.5%", "Safe"],
-                        ["CS302", "Operating Systems", "32", "36", "88.9%", "Safe"],
-                        ["CS303", "Computer Networks", "28", "34", "82.4%", "Safe"],
-                        ["CS304", "Algorithms", "36", "40", "90.0%", "Safe"],
-                        ["CS305", "DBMS Lab", "22", "24", "91.7%", "Safe"],
+                        ["CS301", "Database Systems", "34", "38", "89.5%", "Satisfactory"],
+                        ["CS302", "Operating Systems", "32", "36", "88.9%", "Satisfactory"],
+                        ["CS303", "Computer Networks", "28", "34", "82.4%", "Satisfactory"],
+                        ["CS304", "Algorithms", "36", "40", "90.0%", "Satisfactory"],
+                        ["CS305", "DBMS Lab", "22", "24", "91.7%", "Satisfactory"],
                     ],
                 }
             ],

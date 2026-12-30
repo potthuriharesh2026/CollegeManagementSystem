@@ -190,9 +190,8 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
         pct = f"{(present / total * 100):.1f}%" if total else "0.0%"
         return {
             "page_title": "Attendance Management",
-            "subtitle": "Session attendance records and target calculator.",
+            "subtitle": "Session attendance records and summary.",
             "kpis": [{"label": "Overall", "value": pct, "sub": f"{present} / {total} sessions"}],
-            "attendance_calc": {"attended": present, "total": max(total, 1)},
             "sections": [
                 table_spec(
                     "Recent Attendance Sessions",
