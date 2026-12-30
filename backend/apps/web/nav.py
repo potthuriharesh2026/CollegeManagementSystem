@@ -40,21 +40,6 @@ ROLE_ROUTES: dict[str, str] = {
     "accountant": "/accountant",
 }
 
-ROLE_TEMPLATE_DIRS: dict[str, str] = {
-    "student": "student",
-    "faculty": "faculty",
-    "hod": "hod",
-    "academic_admin": "academic_admin",
-    "exam_controller": "exam_controller",
-    "accountant": "accountant",
-    "principal": "principal",
-    "naac": "naac",
-    "library": "library",
-    "non_teaching_staff": "non_teaching",
-    "parent": "parent",
-    "super_admin": "super_admin",
-}
-
 ROLE_LABELS: dict[str, str] = {
     "student": "Student",
     "faculty": "Faculty",
@@ -359,14 +344,6 @@ def dashboard_path_for_role(role: str | None) -> str:
     if not role:
         return "/login"
     return ROLE_ROUTES.get(role, "/login")
-
-
-def portal_template_for_role(role: str | None) -> str:
-    """Return the dedicated portal template path for a role."""
-    folder = ROLE_TEMPLATE_DIRS.get(role or "", "")
-    if folder:
-        return f"portals/{folder}/dashboard.html"
-    return "dashboard/section.html"
 
 
 def allowed_section_slugs(role: str) -> frozenset[str]:

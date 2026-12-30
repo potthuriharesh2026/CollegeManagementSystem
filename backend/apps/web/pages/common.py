@@ -13,7 +13,6 @@ from apps.web.nav import (
     ROLE_MENUS,
     allowed_section_slugs,
     dashboard_path_for_role,
-    portal_template_for_role,
     role_label,
 )
 
@@ -79,7 +78,7 @@ def render_dashboard(
     status: int = 200,
 ) -> Any:
     """Render a portal page strictly scoped to the caller's role."""
-    resolved_tpl = template_name or portal_template_for_role(user.role)
+    resolved_tpl = template_name or "dashboard/section.html"
     context: dict[str, Any] = {
         "user": user,
         "role": user.role,
