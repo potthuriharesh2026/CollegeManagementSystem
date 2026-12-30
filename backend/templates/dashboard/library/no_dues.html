@@ -1,0 +1,91 @@
+﻿{% extends "components/dashboard_shell.html" %}
+
+{% block content %}
+<div class="cms-page-head">
+  <div>
+    <h1 class="page-title">{{ page_title }}</h1>
+    <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
+  </div>
+</div>
+
+{% include "components/_kpi_grid.html" %}
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Process Student Library Clearance</h2>
+  <form method="post" action="/library?section=no-dues">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="lib-clear">
+    <div class="cms-form-grid">
+      <label class="cms-field">
+        <span class="cms-field-label">Student (Roll No / Email / UUID) *</span>
+        <input name="student_id" list="lib-student-list" required class="cms-input" placeholder="Select or type student">
+        <datalist id="lib-student-list">
+          {% for s in students %}
+          <option value="{{ s.id }}">{{ s.label }}</option>
+          {% endfor %}
+        </datalist>
+      </label>
+      <label class="cms-field">
+        <span class="cms-field-label">Decision *</span>
+        <select name="decision" class="cms-input">
+          <option value="CLEARED">Approve Clearance</option>
+          <option value="REJECTED">Reject Clearance</option>
+          <option value="CORRECTION_REQUIRED">Request Correction</option>
+        </select>
+      </label>
+      <label class="cms-field">
+        <span class="cms-field-label">Remarks</span>
+        <input name="remarks" class="cms-input" placeholder="Synced with Graduation clearance">
+      </label>
+    </div>
+    <div style="margin-top:12px;"><button type="submit" class="cms-btn cms-btn-primary">Submit Decision</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">No-Dues Requests</h2>
+  {% if no_dues %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr>
+          <th>Date</th><th>Student</th><th>Active Loans</th><th>Overdue</th>
+          <th>Unpaid Fines</th><th>Status</th><th>Remarks</th><th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for n in no_dues %}
+        <tr>
+          <td>{{ n.date }}</td>
+          <td>{{ n.student_name }}</td>
+          <td>{{ n.active_loans }}</td>
+          <td>{{ n.overdue_loans }}</td>
+          <td>{{ n.unpaid_fines }}</td>
+          <td>
+            <span class="cms-pill {% if n.status == 'CLEARED' %}cms-pill-success{% elif n.status == 'PENDING' %}cms-pill-warning{% else %}cms-pill-danger{% endif %}">
+              {{ n.status }}
+            </span>
+          </td>
+          <td>{{ n.remarks }}</td>
+          <td>
+            {% if n.status == 'PENDING' %}
+            <form method="post" action="/library?section=no-dues" style="display:flex;gap:4px;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="lib-clear">
+              <input type="hidden" name="no_dues_id" value="{{ n.id }}">
+              <input type="hidden" name="student_id" value="{{ n.student_user_id }}">
+              <button type="submit" name="decision" value="CLEARED" class="cms-btn cms-btn-primary">Clear</button>
+              <button type="submit" name="decision" value="REJECTED" class="cms-btn">Reject</button>
+            </form>
+            {% else %}-{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No library no-dues requests submitted yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

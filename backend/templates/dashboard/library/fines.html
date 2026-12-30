@@ -1,0 +1,87 @@
+﻿{% extends "components/dashboard_shell.html" %}
+
+{% block content %}
+<div class="cms-page-head">
+  <div>
+    <h1 class="page-title">{{ page_title }}</h1>
+    <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
+  </div>
+</div>
+
+{% include "components/_kpi_grid.html" %}
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Assess Manual Fine</h2>
+  <form method="post" action="/library?section=fines">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="lib-fine">
+    <div class="cms-form-grid">
+      <label class="cms-field"><span class="cms-field-label">Member (Roll No / Email / UUID) *</span><input name="student_id" required class="cms-input"></label>
+      <label class="cms-field">
+        <span class="cms-field-label">Fine Type *</span>
+        <select name="fine_type" class="cms-input">
+          <option value="LATE_RETURN">Late Return</option>
+          <option value="DAMAGED">Damaged Book</option>
+          <option value="LOST">Lost Book</option>
+          <option value="OTHER">Other</option>
+        </select>
+      </label>
+      <label class="cms-field"><span class="cms-field-label">Amount (₹) *</span><input type="number" step="0.01" min="1" name="amount" required class="cms-input"></label>
+      <label class="cms-field"><span class="cms-field-label">Reason *</span><input name="reason" required class="cms-input"></label>
+    </div>
+    <div style="margin-top:12px;"><button type="submit" class="cms-btn cms-btn-primary">Assess Fine</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Fine Records</h2>
+  {% if fines %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr>
+          <th>Date</th><th>Member</th><th>Book</th><th>Type</th>
+          <th>Assessed</th><th>Paid</th><th>Waived</th><th>Outstanding</th><th>Status</th><th>Waiver</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in fines %}
+        <tr>
+          <td>{{ f.date }}</td>
+          <td>{{ f.member_name }}</td>
+          <td>{{ f.book_title }}</td>
+          <td>{{ f.fine_type }}</td>
+          <td>{{ f.assessed }}</td>
+          <td>{{ f.paid }}</td>
+          <td>{{ f.waived }}</td>
+          <td><strong>{{ f.outstanding }}</strong></td>
+          <td>
+            <span class="cms-pill {% if f.status == 'PAID' or f.status == 'WAIVED' %}cms-pill-success{% elif f.status == 'PARTIAL' %}cms-pill-warning{% else %}cms-pill-danger{% endif %}">
+              {{ f.status }}
+            </span>
+          </td>
+          <td>
+            {% if f.has_outstanding %}
+            <form method="post" action="/library?section=fines" style="display:flex;gap:4px;align-items:center;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="lib-fine-waive">
+              <input type="hidden" name="fine_id" value="{{ f.id }}">
+              <input type="number" step="0.01" min="1" name="amount" placeholder="₹" required class="cms-input" style="width:74px;padding:4px 6px;">
+              <input type="text" name="reason" placeholder="Reason" required class="cms-input" style="width:110px;padding:4px 6px;">
+              <button type="submit" class="cms-btn">Waive</button>
+            </form>
+            {% else %}-{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No library fines recorded.</p>
+  {% endif %}
+  <p class="text-muted" style="margin-top:10px;font-size:12px;">
+    Note: Fines cannot be manually marked as Paid from the Library dashboard; paid status updates only from verified Finance transactions.
+  </p>
+</section>
+{% endblock %}

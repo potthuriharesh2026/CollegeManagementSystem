@@ -57,7 +57,6 @@ from apps.system.models import (
 from apps.teaching.models import StudentAttendance
 from apps.web.providers.base import ActionResult
 from apps.web.providers.orm.helpers import (
-    default_programme_and_year,
     fmt_date,
     fmt_money,
     form_spec,
@@ -2851,7 +2850,6 @@ def parent_action(
 
 
 def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
-    url = f"/super-admin?section={sec}"
     inst = Institution.objects.filter(id=inst_id).first()
     depts = list(
         Department.objects.select_related("head_user")
@@ -2864,7 +2862,7 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
     if sec == "institution":
         return {
             "page_title": "Institution Profile & Settings",
-            "subtitle": "Tenant configuration, timezone, DPDP compliance, and active status.",
+            "subtitle": "Read-only monitoring of tenant configuration, timezone, and DPDP status.",
             "sections": [
                 table_spec(
                     "Tenant Profile",
@@ -2890,37 +2888,6 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
                     else [],
                 )
             ],
-            "forms": [
-                form_spec(
-                    "Update Institution Profile",
-                    "sa-inst",
-                    url,
-                    [
-                        {
-                            "name": "name",
-                            "label": "Institution Name",
-                            "type": "text",
-                            "required": True,
-                            "default": inst.name if inst else "",
-                        },
-                        {
-                            "name": "timezone",
-                            "label": "Timezone",
-                            "type": "text",
-                            "required": True,
-                            "default": inst.timezone if inst else "Asia/Kolkata",
-                        },
-                        {
-                            "name": "dpdp_dpo_email",
-                            "label": "DPDP DPO Email",
-                            "type": "email",
-                            "required": True,
-                            "default": inst.dpdp_dpo_email if inst else "",
-                        },
-                    ],
-                    "Save Settings",
-                )
-            ],
         }
 
     if sec == "departments":
@@ -2936,33 +2903,9 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
         ]
         return {
             "page_title": "Departments Registry",
-            "subtitle": "Academic and administrative departments across the institution.",
+            "subtitle": "Read-only overview of academic and administrative departments.",
             "sections": [
                 table_spec("Departments", ["Code", "Name", "Type", "Head", "Status"], rows)
-            ],
-            "forms": [
-                form_spec(
-                    "Create Department",
-                    "sa-dept",
-                    url,
-                    [
-                        {
-                            "name": "code",
-                            "label": "Department Code",
-                            "type": "text",
-                            "required": True,
-                            "placeholder": "MECH",
-                        },
-                        {
-                            "name": "name",
-                            "label": "Department Name",
-                            "type": "text",
-                            "required": True,
-                            "placeholder": "Mechanical Engineering",
-                        },
-                    ],
-                    "Create Department",
-                )
             ],
         }
 
@@ -2983,47 +2926,14 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
             ]
             for e in emps
         ]
-        dept_opts = [f"{d.id}|{d.code} — {d.name}" for d in depts]
-        role_opts = [f"{r.code}|{r.name}" for r in roles]
         return {
             "page_title": "Staff Directory & Accounts",
-            "subtitle": "Manage faculty and staff portal accounts and department assignments.",
+            "subtitle": "Read-only monitoring of faculty and staff accounts and departments.",
             "sections": [
                 table_spec(
                     "Staff Accounts",
                     ["Emp Code", "Name", "Email", "Dept", "Designation", "Status"],
                     rows,
-                )
-            ],
-            "forms": [
-                form_spec(
-                    "Provision Staff Account",
-                    "sa-staff",
-                    url,
-                    [
-                        {
-                            "name": "email",
-                            "label": "Official Email",
-                            "type": "email",
-                            "required": True,
-                        },
-                        {"name": "name", "label": "Full Name", "type": "text", "required": True},
-                        {
-                            "name": "department_id",
-                            "label": "Department",
-                            "type": "select",
-                            "required": True,
-                            "options": dept_opts or ["NONE|No dept"],
-                        },
-                        {
-                            "name": "role",
-                            "label": "Portal Role",
-                            "type": "select",
-                            "required": True,
-                            "options": role_opts or ["FACULTY|Faculty", "HOD|HOD"],
-                        },
-                    ],
-                    "Create Staff Account",
                 )
             ],
         }
@@ -3046,39 +2956,14 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
             ]
             for s in studs
         ]
-        dept_opts = [f"{d.id}|{d.code} — {d.name}" for d in depts]
         return {
             "page_title": "Student Accounts",
-            "subtitle": "Provision student portal credentials and roll numbers.",
+            "subtitle": "Read-only monitoring of student portal accounts and roll numbers.",
             "sections": [
                 table_spec(
                     "Student Accounts",
                     ["Roll #", "Full Name", "Email", "Department", "Semester", "Status"],
                     rows,
-                )
-            ],
-            "forms": [
-                form_spec(
-                    "Create Student Account",
-                    "sa-student",
-                    url,
-                    [
-                        {
-                            "name": "email",
-                            "label": "Official Email",
-                            "type": "email",
-                            "required": True,
-                        },
-                        {"name": "name", "label": "Full Name", "type": "text", "required": True},
-                        {
-                            "name": "department_id",
-                            "label": "Department",
-                            "type": "select",
-                            "required": True,
-                            "options": dept_opts or ["NONE|No dept"],
-                        },
-                    ],
-                    "Provision Student",
                 )
             ],
         }
@@ -3219,80 +3104,9 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
 def super_admin_action(
     inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
 ) -> ActionResult:
-    if action == "sa-inst":
-        inst = Institution.objects.filter(id=inst_id).first()
-        name = str(payload.get("name") or "").strip()
-        if not inst or not name:
-            return ActionResult(False, "Institution name is required.")
-        inst.name = name
-        inst.timezone = str(payload.get("timezone") or inst.timezone).strip()
-        inst.dpdp_dpo_email = str(payload.get("dpdp_dpo_email") or inst.dpdp_dpo_email).strip()
-        inst.save(update_fields=["name", "timezone", "dpdp_dpo_email", "updated_at"])
-        return ActionResult(True, "Institution settings saved.", str(inst.id))
-
-    if action == "sa-dept":
-        code = str(payload.get("code") or "").strip().upper()
-        name = str(payload.get("name") or "").strip()
-        if not code or not name:
-            return ActionResult(False, "Department code and name are required.")
-        if Department.objects.filter(institution_id=inst_id, code=code).exists():
-            return ActionResult(False, f"Department {code} already exists.")
-        obj = Department.objects.create(
-            institution_id=inst_id, code=code, name=name, is_active=True
-        )
-        return ActionResult(True, f"Department {code} created.", str(obj.id))
-
-    if action in ("sa-staff", "sa-student"):
-        email = str(payload.get("email") or "").strip().lower()
-        name = str(payload.get("name") or "").strip()
-        dept_id = _split_opt(payload.get("department_id")) or None
-        if "@" not in email or not name:
-            return ActionResult(False, "Valid email and full name are required.")
-        if User.objects.filter(institution_id=inst_id, email__iexact=email).exists():
-            return ActionResult(False, f"Account {email} already exists.")
-        with transaction.atomic():
-            u = User(institution_id=inst_id, email=email, full_name=name, is_active=True)
-            u.set_password("Welcome@2026")
-            u.save()
-            if action == "sa-student":
-                prog, _, _ = default_programme_and_year(inst_id)
-                cnt = StudentRecord.objects.filter(institution_id=inst_id).count() + 1
-                StudentRecord.objects.create(
-                    institution_id=inst_id,
-                    user=u,
-                    admission_number=f"ADM{cnt:04d}",
-                    roll_number=f"26CS{cnt:03d}",
-                    full_name=name,
-                    email=email,
-                    programme_id=prog.id if prog else None,
-                    department_id=dept_id,
-                    admission_year=date.today().year,
-                    current_semester=1,
-                    status="ACTIVE",
-                )
-                rcode = "STUDENT"
-            else:
-                rcode = _split_opt(payload.get("role")) or "FACULTY"
-                cnt = Employee.objects.filter(institution_id=inst_id).count() + 1
-                Employee.objects.create(
-                    institution_id=inst_id,
-                    user=u,
-                    employee_code=f"EMP-{cnt:04d}",
-                    full_name=name,
-                    email=email,
-                    department_id=dept_id,
-                    designation=rcode.replace("_", " ").title(),
-                    date_of_joining=date.today(),
-                    status="ACTIVE",
-                )
-            role_obj = Role.objects.filter(institution_id=inst_id, code=rcode).first()
-            if role_obj:
-                UserRoleAssignment.objects.get_or_create(
-                    institution_id=inst_id,
-                    user=u,
-                    role=role_obj,
-                    defaults={"department_id": dept_id, "is_active": True},
-                )
-        return ActionResult(True, f"Account {email} created.", str(u.id))
-
-    return ActionResult(False, f"Unsupported super admin action: {action}")
+    """Super Admin is strictly read-only monitoring (no operational write authority)."""
+    _ = inst_id, user_id, action, payload
+    return ActionResult(
+        False,
+        "Super Admin has read-only monitoring access and cannot modify records.",
+    )

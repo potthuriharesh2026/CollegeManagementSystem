@@ -2022,7 +2022,7 @@ def get_other_role_section(*, tenant_id: str, role: str, section: str) -> dict[s
                 )
             ],
         }
-        if spec["action"]:
+        if spec["action"] and role != "super_admin":
             out["forms"] = [
                 _generic_record_form(
                     spec["form_title"],

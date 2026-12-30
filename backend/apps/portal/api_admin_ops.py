@@ -24,7 +24,7 @@ from apps.campus_ops.models import (
     TransportRoute,
 )
 from apps.communication.models import Circular
-from apps.core.errors import ConflictError, NotFoundError, ValidationDomainError
+from apps.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationDomainError
 from apps.core.rls import tenant_atomic
 from apps.examination.models import ExamSession
 from apps.finance.models import (
@@ -1657,6 +1657,7 @@ async def super_admin_update_institution(
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "super_admin")
+        raise ForbiddenError("Super Admin has read-only monitoring access only.")
         with tenant_atomic(ctx.inst_id):
             inst = ctx.institution
             if payload.get("name"):
@@ -1677,6 +1678,7 @@ async def super_admin_create_department(
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "super_admin")
+        raise ForbiddenError("Super Admin has read-only monitoring access only.")
         cat = str(payload.get("category") or "Academic").upper()
         dept_type = (
             Department.DepartmentType.SUPPORT
@@ -1707,6 +1709,7 @@ async def super_admin_create_user(
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "super_admin")
+        raise ForbiddenError("Super Admin has read-only monitoring access only.")
         email = str(payload.get("email") or "").strip().lower()
         name = str(payload.get("name") or email).strip()
         role_slug = str(payload.get("role") or "student").strip().lower()
@@ -1757,6 +1760,7 @@ async def super_admin_toggle_user_status(
     def _run() -> dict[str, Any]:
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "super_admin")
+        raise ForbiddenError("Super Admin has read-only monitoring access only.")
         active = str(payload.get("status") or "Active").lower() == "active"
         with tenant_atomic(ctx.inst_id):
             u = User.objects.filter(institution_id=ctx.inst_id, id=user_id).first()

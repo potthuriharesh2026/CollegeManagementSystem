@@ -43,6 +43,8 @@ def _register_role_routes(role: str) -> None:
     async def _get_view(
         request: Any,
         section: Annotated[str, Query()] = "overview",
+        q: Annotated[str, Query()] = "",
+        category: Annotated[str, Query()] = "",
         _role: str = role,
     ) -> Any:
         user, err = await sync_to_async(require_web_access)(request, allowed_roles=(_role,))
@@ -57,10 +59,12 @@ def _register_role_routes(role: str) -> None:
             user_id=user.id,
             role=_role,
             section=sec,
+            query={"q": q, "category": category},
         )
         return render_dashboard(
             request,
             user,
+            template_name=data.get("template_override"),
             active_section=sec,
             page_title=str(data.get("page_title") or f"{role_label(_role)} Dashboard"),
             data=data,
@@ -76,6 +80,21 @@ def _register_role_routes(role: str) -> None:
         if err is not None:
             return err
         assert user is not None
+        if user.role == "super_admin":
+            return apply_security_headers(
+                render(
+                    request,
+                    "errors/403.html",
+                    {
+                        "title": "Read-Only Role",
+                        "message": (
+                            "Super Admin has read-only monitoring access "
+                            "and cannot modify records."
+                        ),
+                    },
+                    status=403,
+                )
+            )
         sec, sec_err = validate_role_section(request, user, section)
         if sec_err is not None:
             return sec_err
@@ -96,6 +115,7 @@ def _register_role_routes(role: str) -> None:
         return render_dashboard(
             request,
             user,
+            template_name=data.get("template_override"),
             active_section=sec,
             page_title=str(data.get("page_title") or f"{role_label(_role)} Dashboard"),
             data=data,
@@ -141,6 +161,20 @@ async def workflows_action(request: Any) -> Any:
     if err is not None:
         return err
     assert user is not None
+    if user.role == "super_admin":
+        return apply_security_headers(
+            render(
+                request,
+                "errors/403.html",
+                {
+                    "title": "Read-Only Role",
+                    "message": (
+                        "Super Admin has read-only monitoring access and cannot decide workflows."
+                    ),
+                },
+                status=403,
+            )
+        )
     payload = parse_form_payload(request)
     result = await sync_to_async(get_provider().perform_action)(
         tenant_id=user.institution_id,
@@ -220,6 +254,20 @@ async def v1_module_action(request: Any, module_slug: str) -> Any:
     if err is not None:
         return err
     assert user is not None
+    if user.role == "super_admin":
+        return apply_security_headers(
+            render(
+                request,
+                "errors/403.html",
+                {
+                    "title": "Read-Only Role",
+                    "message": (
+                        "Super Admin has read-only monitoring access and cannot modify modules."
+                    ),
+                },
+                status=403,
+            )
+        )
     spec = V1_MODULES_BY_SLUG.get(module_slug)
     if spec is None:
         return apply_security_headers(

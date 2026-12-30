@@ -1,0 +1,182 @@
+﻿{% extends "components/dashboard_shell.html" %}
+
+{% block content %}
+<div class="cms-page-head">
+  <div>
+    <h1 class="page-title">{{ page_title }}</h1>
+    <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
+  </div>
+</div>
+
+{% include "components/_kpi_grid.html" %}
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Issue Book</h2>
+  <form method="post" action="/library?section=circulation">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="lib-issue">
+    <div class="cms-form-grid">
+      <label class="cms-field">
+        <span class="cms-field-label">Member (Roll No / Email / UUID) *</span>
+        <input name="student_id" required class="cms-input" placeholder="e.g. 24CSE042">
+      </label>
+      <label class="cms-field">
+        <span class="cms-field-label">Book Title or ID *</span>
+        <select name="book_id" required class="cms-input">
+          <option value="">Select available book</option>
+          {% for b in books %}
+          <option value="{{ b.id }}">{{ b.title }} ({{ b.available_copies }} avail.)</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="cms-field">
+        <span class="cms-field-label">Accession # (optional)</span>
+        <input name="accession_number" class="cms-input" placeholder="Auto-select available">
+      </label>
+      <label class="cms-field">
+        <span class="cms-field-label">Remarks</span>
+        <input name="remarks" class="cms-input">
+      </label>
+    </div>
+    <div style="margin-top:12px;"><button type="submit" class="cms-btn cms-btn-primary">Issue Book</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Active Loans (Process Return)</h2>
+  {% if active_loans %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr><th>Book</th><th>Accession</th><th>Member</th><th>Issued</th><th>Due</th><th>Status</th><th>Return</th></tr>
+      </thead>
+      <tbody>
+        {% for ln in active_loans %}
+        <tr>
+          <td>{{ ln.book_title }}</td>
+          <td><code>{{ ln.accession }}</code></td>
+          <td>{{ ln.member_name }}</td>
+          <td>{{ ln.issued_at }}</td>
+          <td>{{ ln.due_date }}</td>
+          <td>
+            <span class="cms-pill {% if ln.is_overdue %}cms-pill-danger{% else %}cms-pill-info{% endif %}">
+              {% if ln.is_overdue %}Overdue {{ ln.days_overdue }}d{% else %}Issued{% endif %}
+            </span>
+          </td>
+          <td>
+            <form method="post" action="/library?section=circulation" style="display:flex;gap:6px;align-items:center;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="lib-return">
+              <input type="hidden" name="loan_id" value="{{ ln.id }}">
+              <input type="hidden" name="member_id" value="{{ ln.member_id }}">
+              <select name="condition" class="cms-input" style="padding:4px 8px;width:auto;">
+                <option value="Good">Good</option>
+                <option value="Damaged">Damaged</option>
+                <option value="Lost">Lost</option>
+              </select>
+              <button type="submit" class="cms-btn">Return</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No active loans.</p>
+  {% endif %}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Renewal Requests</h2>
+    {% if renewals %}
+    <div class="cms-table-wrap">
+      <table class="cms-table">
+        <thead><tr><th>Book</th><th>Member</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for r in renewals %}
+          <tr>
+            <td>{{ r.book_title }}</td>
+            <td>{{ r.member_name }}</td>
+            <td>{{ r.status }}</td>
+            <td>
+              {% if r.status == 'PENDING' %}
+              <form method="post" action="/library?section=circulation" style="display:flex;gap:4px;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="lib-renewal-decide">
+                <input type="hidden" name="renewal_id" value="{{ r.id }}">
+                <button type="submit" name="decision" value="APPROVED" class="cms-btn cms-btn-primary">Approve</button>
+                <button type="submit" name="decision" value="REJECTED" class="cms-btn">Reject</button>
+              </form>
+              {% else %}-{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">No renewal requests.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Reservation Queue</h2>
+    {% if reservations %}
+    <div class="cms-table-wrap">
+      <table class="cms-table">
+        <thead><tr><th>#</th><th>Book</th><th>Member</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for r in reservations %}
+          <tr>
+            <td>{{ r.queue_position }}</td>
+            <td>{{ r.book_title }}</td>
+            <td>{{ r.member_name }}</td>
+            <td>{{ r.status }}</td>
+            <td>
+              {% if r.status == 'PENDING' or r.status == 'READY' %}
+              <form method="post" action="/library?section=circulation" style="display:flex;gap:4px;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="lib-res-decide">
+                <input type="hidden" name="reservation_id" value="{{ r.id }}">
+                <button type="submit" name="decision" value="FULFILLED" class="cms-btn cms-btn-primary">Fulfil</button>
+                <button type="submit" name="decision" value="CANCELLED" class="cms-btn">Cancel</button>
+              </form>
+              {% else %}-{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">No active reservations.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Returned History</h2>
+  {% if returned_loans %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead><tr><th>Book</th><th>Member</th><th>Returned</th><th>Condition</th><th>Fine</th></tr></thead>
+      <tbody>
+        {% for ln in returned_loans %}
+        <tr>
+          <td>{{ ln.book_title }}</td>
+          <td>{{ ln.member_name }}</td>
+          <td>{{ ln.returned_at }}</td>
+          <td>{{ ln.condition }}</td>
+          <td>{{ ln.fine }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No returned loans yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

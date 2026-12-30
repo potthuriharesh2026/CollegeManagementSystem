@@ -358,7 +358,7 @@ def test_role_actions_workflows_and_v1_module_create() -> None:
         assert r_dec.status_code == 200
         assert "Approved" in r_dec.text
 
-    # Super Admin create department + v1 module create + workflow decision
+    # Super Admin is strictly read-only monitoring (403 on all mutations)
     with TestClient(api) as client:
         assert _login(client, "admin@cms.edu", "demo123").status_code == 302
         csrf = _csrf(client, "/super-admin?section=departments")
@@ -374,8 +374,7 @@ def test_role_actions_workflows_and_v1_module_create() -> None:
             },
             headers={"X-CSRFToken": csrf},
         )
-        assert r_dept.status_code == 200
-        assert "Artificial Intelligence" in r_dept.text
+        assert r_dept.status_code == 403
 
         r_wf = client.post(
             "/workflows",
@@ -387,8 +386,7 @@ def test_role_actions_workflows_and_v1_module_create() -> None:
             },
             headers={"X-CSRFToken": csrf},
         )
-        assert r_wf.status_code == 200
-        assert "WFL-01 marked Approved" in r_wf.text
+        assert r_wf.status_code == 403
 
         r_mod = client.post(
             "/modules/system",
@@ -399,8 +397,7 @@ def test_role_actions_workflows_and_v1_module_create() -> None:
             },
             headers={"X-CSRFToken": csrf},
         )
-        assert r_mod.status_code == 200
-        assert "Quarterly Audit Check" in r_mod.text
+        assert r_mod.status_code == 403
 
 
 def test_strict_12_portal_isolation_and_foreign_section_404() -> None:

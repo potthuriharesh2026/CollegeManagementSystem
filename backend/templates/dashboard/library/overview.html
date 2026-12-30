@@ -1,0 +1,143 @@
+﻿{% extends "components/dashboard_shell.html" %}
+
+{% block content %}
+<div class="cms-welcome-card">
+  <div>
+    <h1 class="page-title">{{ page_title }}</h1>
+    <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+    <a class="cms-btn cms-btn-primary" href="/library?section=catalogue">Add Book</a>
+    <a class="cms-btn" href="/library?section=circulation">Issue / Return</a>
+    <a class="cms-btn" href="/library?section=fines">Record Fine</a>
+    <a class="cms-btn" href="/library?section=no-dues">Process No-Dues</a>
+  </div>
+</div>
+
+{% if kpis %}
+<div class="kpi-grid">
+  {% for k in kpis %}
+    {% if k.href %}
+    <a href="{{ k.href }}" class="kpi-card" style="text-decoration:none;color:inherit;">
+      <div class="kpi-label">{{ k.label }}</div>
+      <div class="kpi-value">{{ k.value }}</div>
+    </a>
+    {% else %}
+    <div class="kpi-card">
+      <div class="kpi-label">{{ k.label }}</div>
+      <div class="kpi-value">{{ k.value }}</div>
+    </div>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Recent Circulation</h2>
+    {% if recent_circulation %}
+    <div class="cms-table-wrap">
+      <table class="cms-table">
+        <thead>
+          <tr><th>Book</th><th>Member</th><th>Due</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {% for row in recent_circulation %}
+          <tr>
+            <td>{{ row.book_title }}</td>
+            <td>{{ row.member_name }}</td>
+            <td>{{ row.due_date }}</td>
+            <td>
+              <span class="cms-pill {% if row.status == 'Overdue' %}cms-pill-danger{% elif row.status == 'RETURNED' %}cms-pill-success{% else %}cms-pill-info{% endif %}">
+                {{ row.status }}
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">No circulation records yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Overdue Books</h2>
+    {% if overdue_books %}
+    <div class="cms-table-wrap">
+      <table class="cms-table">
+        <thead>
+          <tr><th>Book</th><th>Member</th><th>Days Late</th><th>Est. Fine</th></tr>
+        </thead>
+        <tbody>
+          {% for row in overdue_books %}
+          <tr>
+            <td>{{ row.book_title }}</td>
+            <td>{{ row.member_name }}</td>
+            <td>{{ row.days_overdue }}</td>
+            <td>{{ row.est_fine }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">No overdue books right now.</p>
+    {% endif %}
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Pending Renewals &amp; Reservations</h2>
+    {% if pending_renewals %}
+      <p class="text-muted" style="margin:0 0 6px;">Renewal Requests</p>
+      <ul style="margin:0 0 12px;padding-left:18px;">
+        {% for r in pending_renewals %}
+        <li>{{ r.book_title }} — {{ r.member_name }} (due {{ r.due_date }})</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if pending_reservations %}
+      <p class="text-muted" style="margin:0 0 6px;">Reservation Queue</p>
+      <ul style="margin:0;padding-left:18px;">
+        {% for r in pending_reservations %}
+        <li>#{{ r.queue_position }} {{ r.book_title }} — {{ r.member_name }} ({{ r.status }})</li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if not pending_renewals and not pending_reservations %}
+      <p class="text-muted">No pending renewal or reservation requests.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Inventory Summary</h2>
+    <p class="text-muted" style="margin:0 0 10px;">
+      Physical copies: <strong>{{ physical_count }}</strong> &middot; Digital resources: <strong>{{ digital_count }}</strong>
+    </p>
+    {% if category_summary %}
+    <div class="cms-table-wrap">
+      <table class="cms-table">
+        <thead>
+          <tr><th>Category</th><th>Titles</th><th>Total</th><th>Available</th></tr>
+        </thead>
+        <tbody>
+          {% for c in category_summary %}
+          <tr>
+            <td>{{ c.category }}</td>
+            <td>{{ c.titles }}</td>
+            <td>{{ c.total }}</td>
+            <td>{{ c.available }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">No catalogue categories yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

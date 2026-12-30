@@ -9,6 +9,7 @@ from uuid import UUID
 from apps.academic.models import Course, CourseOffering, Programme
 from apps.admission.models import StudentRecord
 from apps.campus_ops.models import HostelRoom, LibraryBook, TransportRoute
+from apps.core.rls import tenant_atomic
 from apps.examination.models import ExamSession
 from apps.finance.models import FeeInvoice
 from apps.hr.models import Employee
@@ -30,8 +31,6 @@ from apps.web.providers.orm.faculty_hod import (
 from apps.web.providers.orm.finance_ops import (
     accountant_action,
     accountant_section,
-    library_action,
-    library_section,
     naac_action,
     naac_section,
     non_teaching_action,
@@ -44,6 +43,7 @@ from apps.web.providers.orm.finance_ops import (
     super_admin_section,
 )
 from apps.web.providers.orm.helpers import fmt_date, table_spec, user_name_map
+from apps.web.providers.orm.library import get_library_section, perform_library_action
 from apps.web.providers.orm.student import student_action, student_section
 
 
@@ -63,6 +63,10 @@ class OrmPortalProvider:
         inst_id = UUID(tenant_id)
         sec = section or "overview"
 
+        if role == "library":
+            with tenant_atomic(inst_id):
+                return get_library_section(inst_id, sec, query=query)
+
         handlers = {
             "student": student_section,
             "faculty": faculty_section,
@@ -72,7 +76,6 @@ class OrmPortalProvider:
             "accountant": accountant_section,
             "principal": principal_section,
             "naac": naac_section,
-            "library": library_section,
             "non_teaching_staff": non_teaching_section,
             "parent": parent_section,
             "super_admin": super_admin_section,
@@ -91,6 +94,11 @@ class OrmPortalProvider:
         action: str,
         payload: dict[str, Any],
     ) -> ActionResult:
+        if role == "super_admin":
+            return ActionResult(
+                False,
+                "Super Admin has read-only monitoring access and cannot modify records.",
+            )
         inst_id = UUID(tenant_id)
 
         if action == "workflow-decide":
@@ -103,6 +111,10 @@ class OrmPortalProvider:
             apv.save(update_fields=["status", "decided_at", "updated_at"])
             return ActionResult(True, f"Workflow request marked {apv.status}.", str(apv.id))
 
+        if role == "library":
+            with tenant_atomic(inst_id):
+                return perform_library_action(inst_id, UUID(user_id), action, payload)
+
         dispatch = {
             "student": student_action,
             "faculty": faculty_action,
@@ -112,7 +124,6 @@ class OrmPortalProvider:
             "accountant": accountant_action,
             "principal": principal_action,
             "naac": naac_action,
-            "library": library_action,
             "non_teaching_staff": non_teaching_action,
             "parent": parent_action,
             "super_admin": super_admin_action,

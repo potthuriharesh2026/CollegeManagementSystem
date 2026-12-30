@@ -129,7 +129,7 @@ def get_library_section(
         return {
             "page_title": "Book Catalogue",
             "subtitle": "Manage titles, physical copies, accession numbers, and digital resources.",
-            "template_override": "web/dashboard/library/catalogue.html",
+            "template_override": "dashboard/library/catalogue.html",
             "search_query": q,
             "selected_category": cat,
             "categories": categories,
@@ -154,7 +154,7 @@ def get_library_section(
                 f"Policy: {policy.loan_days} days loan, max {policy.max_books_student} books, "
                 f"₹{policy.fine_per_day}/day overdue fine."
             ),
-            "template_override": "web/dashboard/library/circulation.html",
+            "template_override": "dashboard/library/circulation.html",
             "kpis": [
                 {"label": "Currently Issued", "value": str(len(active_loans))},
                 {"label": "Overdue", "value": str(len(overdue_loans))},
@@ -237,7 +237,7 @@ def get_library_section(
         return {
             "page_title": "Library Fines",
             "subtitle": "Assess fines, track Finance-verified payments, and process waivers.",
-            "template_override": "web/dashboard/library/fines.html",
+            "template_override": "dashboard/library/fines.html",
             "kpis": [
                 {"label": "Assessed", "value": _fmt_money(total_assessed)},
                 {"label": "Collected", "value": _fmt_money(total_collected)},
@@ -270,7 +270,7 @@ def get_library_section(
         return {
             "page_title": "No-Dues Clearance",
             "subtitle": "Verify live student obligations and sync clearance with Graduation.",
-            "template_override": "web/dashboard/library/no_dues.html",
+            "template_override": "dashboard/library/no_dues.html",
             "kpis": [
                 {"label": "Total Requests", "value": str(len(no_dues))},
                 {
@@ -344,7 +344,7 @@ def get_library_section(
     return {
         "page_title": "Library Dashboard",
         "subtitle": "Live institutional library operations backed by PostgreSQL.",
-        "template_override": "web/dashboard/library/overview.html",
+        "template_override": "dashboard/library/overview.html",
         "kpis": [
             {
                 "label": "Book Titles",

@@ -1,0 +1,161 @@
+﻿{% extends "components/dashboard_shell.html" %}
+
+{% block content %}
+<div class="cms-page-head">
+  <div>
+    <h1 class="page-title">{{ page_title }}</h1>
+    <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
+  </div>
+</div>
+
+{% include "components/_kpi_grid.html" %}
+
+<section class="card">
+  <form method="get" action="/library" class="cms-form-grid">
+    <input type="hidden" name="section" value="catalogue">
+    <label class="cms-field">
+      <span class="cms-field-label">Search Title / ISBN / Author</span>
+      <input type="text" name="q" value="{{ search_query }}" placeholder="Search catalogue..." class="cms-input">
+    </label>
+    <label class="cms-field">
+      <span class="cms-field-label">Category</span>
+      <select name="category" class="cms-input">
+        <option value="">All Categories</option>
+        {% for c in categories %}
+        <option value="{{ c }}" {% if c == selected_category %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="cms-field" style="justify-content:flex-end;">
+      <button type="submit" class="cms-btn cms-btn-primary">Filter</button>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Catalogue Titles</h2>
+  {% if books %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr>
+          <th>ISBN</th><th>Title</th><th>Author</th><th>Category</th>
+          <th>Publisher</th><th>Shelf</th><th>Available / Total</th><th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in books %}
+        <tr>
+          <td>{{ b.isbn }}</td>
+          <td><strong>{{ b.title }}</strong>{% if b.edition %}<br><small class="text-muted">Ed. {{ b.edition }}</small>{% endif %}</td>
+          <td>{{ b.author|default:"-" }}</td>
+          <td>{{ b.category|default:"General" }}</td>
+          <td>{{ b.publisher|default:"-" }}</td>
+          <td>{{ b.shelf_location|default:"-" }}</td>
+          <td>{{ b.available_copies }} / {{ b.total_copies }}</td>
+          <td>
+            <span class="cms-pill {% if b.is_archived %}cms-pill-warning{% elif b.available_copies > 0 %}cms-pill-success{% else %}cms-pill-danger{% endif %}">
+              {% if b.is_archived %}Archived{% elif b.available_copies > 0 %}Available{% else %}Unavailable{% endif %}
+            </span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No books match your filter.</p>
+  {% endif %}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Add New Book Title</h2>
+    <form method="post" action="/library?section=catalogue">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="lib-book">
+      <div class="cms-form-grid">
+        <label class="cms-field"><span class="cms-field-label">ISBN *</span><input name="isbn" required class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Title *</span><input name="title" required class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Author *</span><input name="author" required class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Publisher</span><input name="publisher" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Edition</span><input name="edition" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Year</span><input type="number" name="publication_year" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Category</span><input name="category" value="General" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Shelf / Rack</span><input name="shelf_location" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Total Copies *</span><input type="number" min="1" name="copies" value="1" required class="cms-input"></label>
+      </div>
+      <div style="margin-top:12px;"><button type="submit" class="cms-btn cms-btn-primary">Add Book &amp; Generate Copies</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title" style="margin-bottom:10px;">Add Digital Resource</h2>
+    <form method="post" action="/library?section=catalogue">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="lib-digital">
+      <div class="cms-form-grid">
+        <label class="cms-field"><span class="cms-field-label">Title *</span><input name="title" required class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Resource URL *</span><input type="url" name="resource_url" required class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Author</span><input name="author" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Publisher</span><input name="publisher" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Category</span><input name="category" value="E-Book" class="cms-input"></label>
+        <label class="cms-field"><span class="cms-field-label">Access Scope</span><input name="access_scope" value="All Members" class="cms-input"></label>
+      </div>
+      <div style="margin-top:12px;"><button type="submit" class="cms-btn cms-btn-primary">Add Digital Resource</button></div>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Physical Copies (Accession Numbers)</h2>
+  {% if copies %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr><th>Accession #</th><th>Title</th><th>Shelf</th><th>Condition</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {% for c in copies %}
+        <tr>
+          <td><code>{{ c.accession_number }}</code></td>
+          <td>{{ c.book.title }}</td>
+          <td>{{ c.shelf_location|default:"-" }}</td>
+          <td>{{ c.condition }}</td>
+          <td><span class="cms-pill {% if c.status == 'AVAILABLE' %}cms-pill-success{% elif c.status == 'ISSUED' %}cms-pill-info{% else %}cms-pill-danger{% endif %}">{{ c.status }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No physical copy records generated yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="card-title" style="margin-bottom:10px;">Digital Resources</h2>
+  {% if digital_resources %}
+  <div class="cms-table-wrap">
+    <table class="cms-table">
+      <thead>
+        <tr><th>Title</th><th>Category</th><th>Publisher</th><th>Access</th><th>Link</th></tr>
+      </thead>
+      <tbody>
+        {% for d in digital_resources %}
+        <tr>
+          <td>{{ d.title }}</td>
+          <td>{{ d.category }}</td>
+          <td>{{ d.publisher|default:"-" }}</td>
+          <td>{{ d.access_scope }}</td>
+          <td><a href="{{ d.resource_url }}" target="_blank" rel="noopener noreferrer">Open</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-muted">No digital resources added yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

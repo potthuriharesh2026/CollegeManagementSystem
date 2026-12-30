@@ -143,8 +143,10 @@ def resolve_portal_ctx(actor: AuthActor) -> PortalCtx:
 
 
 def require_portal_roles(ctx: PortalCtx, *allowed: str) -> None:
-    """Enforce portal role membership (super_admin always allowed)."""
-    if ctx.portal_role == "super_admin" or ctx.actor.is_platform_admin:
+    """Enforce strict portal role membership (Super Admin is monitoring-only)."""
+    if ctx.portal_role == "super_admin" and "super_admin" not in allowed:
+        raise ForbiddenError("Super Admin has read-only monitoring access only")
+    if ctx.actor.is_platform_admin:
         return
     if ctx.portal_role not in allowed:
         raise ForbiddenError(f"Portal role '{ctx.portal_role}' cannot access this resource")
