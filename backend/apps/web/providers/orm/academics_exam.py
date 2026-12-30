@@ -22,7 +22,15 @@ from apps.academic.models import (
     Semester,
     StudentProgression,
 )
-from apps.admission.models import StudentBatch, StudentRecord
+from apps.admission.models import (
+    AdmissionApplication,
+    AdmissionCycle,
+    AdmissionOffer,
+    SeatMatrix,
+    StudentBatch,
+    StudentRecord,
+)
+from apps.alumni.models import AlumniDonation, AlumniEvent, AlumniProfile
 from apps.communication.models import Circular
 from apps.examination.models import (
     AnswerSheetBundle,
@@ -38,9 +46,22 @@ from apps.examination.models import (
     RevaluationRequest,
     StudentSemesterResult,
 )
+from apps.finance.models import StudentFeeAccount
+from apps.graduation.models import (
+    CertificateReissueRequest,
+    ConvocationEvent,
+    DegreeCertificate,
+    GraduationApplication,
+)
 from apps.hr.models import Employee
+from apps.placement.models import (
+    DriveApplication,
+    Employer,
+    PlacementDrive,
+    PlacementOffer,
+)
 from apps.student_dev.models import AntiRaggingIncident, GrievanceTicket
-from apps.system.models import ApprovalRequest, Department, User
+from apps.system.models import Department, Role, User, UserRoleAssignment
 from apps.teaching.models import Classroom, TimetableSlot
 from apps.web.providers.base import ActionResult
 from apps.web.providers.orm.helpers import (
@@ -1140,11 +1161,315 @@ def academic_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, A
             ],
         }
 
+    if sec == "admissions":
+        cycles = list(AdmissionCycle.objects.filter(institution_id=inst_id).order_by("-start_date"))
+        apps = list(
+            AdmissionApplication.objects.select_related("cycle")
+            .filter(institution_id=inst_id)
+            .order_by("-created_at")[:50]
+        )
+        seats = list(SeatMatrix.objects.select_related("cycle").filter(institution_id=inst_id))
+        offers = list(
+            AdmissionOffer.objects.select_related("application")
+            .filter(institution_id=inst_id)
+            .order_by("-offered_at")[:30]
+        )
+        app_opts = [
+            f"{a.id}|{a.application_number} — {a.applicant_name} ({a.status})" for a in apps
+        ]
+        return {
+            "page_title": "Admissions & Intake",
+            "subtitle": "Manage admission cycles, applicant screening, seat matrix, and offers.",
+            "sections": [
+                table_spec(
+                    "Admission Cycles",
+                    ["Code", "Cycle", "Start", "End", "Status"],
+                    [
+                        [
+                            c.code,
+                            c.name,
+                            fmt_date(c.start_date),
+                            fmt_date(c.end_date),
+                            "Active" if c.is_active else "Closed",
+                        ]
+                        for c in cycles
+                    ],
+                ),
+                table_spec(
+                    "Seat Matrix",
+                    ["Cycle", "Programme", "Category", "Filled / Total"],
+                    [
+                        [
+                            s.cycle.code,
+                            prog_map[str(s.programme_id)].code
+                            if str(s.programme_id) in prog_map
+                            else "-",
+                            s.category,
+                            f"{s.filled_seats}/{s.total_seats}",
+                        ]
+                        for s in seats
+                    ],
+                ),
+                table_spec(
+                    "Applications",
+                    ["App #", "Applicant", "Programme", "Rank", "Score", "Status"],
+                    [
+                        [
+                            a.application_number,
+                            a.applicant_name,
+                            prog_map[str(a.programme_id)].code
+                            if str(a.programme_id) in prog_map
+                            else "-",
+                            str(a.merit_rank or "-"),
+                            str(a.qualifying_score or "-"),
+                            a.status,
+                        ]
+                        for a in apps
+                    ],
+                ),
+                table_spec(
+                    "Admission Offers",
+                    ["Offer #", "Applicant", "Offered On", "Status"],
+                    [
+                        [
+                            o.offer_number,
+                            o.application.applicant_name,
+                            fmt_date(o.offered_at),
+                            o.status,
+                        ]
+                        for o in offers
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Create Admission Cycle",
+                    "acad-adm-cycle",
+                    url,
+                    [
+                        {
+                            "name": "academic_year_id",
+                            "label": "Academic Year",
+                            "type": "select",
+                            "required": True,
+                            "options": yr_opts or ["NONE|No academic year"],
+                        },
+                        {
+                            "name": "code",
+                            "label": "Cycle Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "ADM-2026",
+                        },
+                        {"name": "name", "label": "Title", "type": "text", "required": True},
+                        {
+                            "name": "start_date",
+                            "label": "Start Date",
+                            "type": "date",
+                            "required": True,
+                        },
+                        {"name": "end_date", "label": "End Date", "type": "date", "required": True},
+                    ],
+                    "Create Cycle",
+                ),
+                form_spec(
+                    "Screen Application",
+                    "acad-adm-decide",
+                    url,
+                    [
+                        {
+                            "name": "application_id",
+                            "label": "Application",
+                            "type": "select",
+                            "required": True,
+                            "options": app_opts or ["NONE|No applications"],
+                        },
+                        {
+                            "name": "status",
+                            "label": "Stage / Decision",
+                            "type": "select",
+                            "required": True,
+                            "options": ["SHORTLISTED", "OFFERED", "ENROLLED", "REJECTED"],
+                        },
+                    ],
+                    "Update Application",
+                ),
+            ],
+        }
+
+    if sec == "placements":
+        emps = list(Employer.objects.filter(institution_id=inst_id, is_active=True))
+        drives = list(
+            PlacementDrive.objects.select_related("employer")
+            .filter(institution_id=inst_id)
+            .order_by("-drive_date")
+        )
+        apps = list(
+            DriveApplication.objects.select_related("drive").filter(institution_id=inst_id)[:40]
+        )
+        offers = list(
+            PlacementOffer.objects.select_related("application__drive").filter(
+                institution_id=inst_id
+            )[:30]
+        )
+        emp_opts = [f"{e.id}|{e.code} — {e.name}" for e in emps]
+        return {
+            "page_title": "Placements & Campus Drives",
+            "subtitle": "Recruiting employers, CGPA-gated drives, offers, and training sessions.",
+            "sections": [
+                table_spec(
+                    "Campus Drives",
+                    ["Employer", "Title", "Type", "Min CGPA", "CTC (LPA)", "Date", "Open"],
+                    [
+                        [
+                            d.employer.name,
+                            d.title,
+                            d.drive_type,
+                            str(d.min_cgpa),
+                            str(d.ctc_lpa or "-"),
+                            fmt_date(d.drive_date),
+                            "Open" if d.is_open else "Closed",
+                        ]
+                        for d in drives
+                    ],
+                ),
+                table_spec(
+                    "Applications & Offers",
+                    ["Drive", "Apps Count", "Offers Issued"],
+                    [
+                        [
+                            d.title,
+                            str(sum(1 for a in apps if a.drive_id == d.id)),
+                            str(sum(1 for o in offers if o.application.drive_id == d.id)),
+                        ]
+                        for d in drives[:15]
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Schedule Placement Drive",
+                    "acad-drive",
+                    url,
+                    [
+                        {
+                            "name": "employer_id",
+                            "label": "Employer",
+                            "type": "select",
+                            "required": True,
+                            "options": emp_opts or ["NONE|No active employers"],
+                        },
+                        {
+                            "name": "title",
+                            "label": "Role / Drive Title",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "drive_type",
+                            "label": "Drive Type",
+                            "type": "select",
+                            "required": True,
+                            "options": ["FULL_TIME", "INTERNSHIP", "PPO"],
+                        },
+                        {
+                            "name": "min_cgpa",
+                            "label": "Minimum CGPA",
+                            "type": "number",
+                            "required": True,
+                            "default": "6.5",
+                        },
+                        {
+                            "name": "ctc_lpa",
+                            "label": "CTC (LPA)",
+                            "type": "number",
+                            "required": True,
+                            "default": "8.0",
+                        },
+                        {
+                            "name": "drive_date",
+                            "label": "Drive Date",
+                            "type": "date",
+                            "required": True,
+                        },
+                    ],
+                    "Create Drive",
+                )
+            ],
+        }
+
+    if sec == "alumni":
+        profiles = list(
+            AlumniProfile.objects.filter(institution_id=inst_id).order_by("-graduation_year")[:40]
+        )
+        events = list(AlumniEvent.objects.filter(institution_id=inst_id).order_by("-event_date"))
+        donations = list(
+            AlumniDonation.objects.select_related("alumni").filter(institution_id=inst_id)[:25]
+        )
+        return {
+            "page_title": "Alumni Relations",
+            "subtitle": "Alumni directory, mentorships, homecoming events, and endowments.",
+            "sections": [
+                table_spec(
+                    "Alumni Directory",
+                    ["Name", "Grad Year", "Programme", "Company", "Role", "Mentor"],
+                    [
+                        [
+                            p.full_name,
+                            str(p.graduation_year),
+                            p.programme_name,
+                            p.current_company or "-",
+                            p.designation or "-",
+                            "Yes" if p.willing_to_mentor else "No",
+                        ]
+                        for p in profiles
+                    ],
+                ),
+                table_spec(
+                    "Alumni Events",
+                    ["Event", "Date", "Location", "RSVPs"],
+                    [
+                        [e.title, fmt_date(e.event_date), e.location, str(e.rsvp_count)]
+                        for e in events
+                    ],
+                ),
+                table_spec(
+                    "Donations & Endowments",
+                    ["Alumnus", "Amount", "Purpose", "Date"],
+                    [
+                        [
+                            d.alumni.full_name,
+                            str(d.amount),
+                            d.purpose,
+                            fmt_date(d.donated_at),
+                        ]
+                        for d in donations
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Create Alumni Event",
+                    "acad-alumni-event",
+                    url,
+                    [
+                        {"name": "title", "label": "Event Title", "type": "text", "required": True},
+                        {"name": "event_date", "label": "Date", "type": "date", "required": True},
+                        {
+                            "name": "location",
+                            "label": "Venue / City",
+                            "type": "text",
+                            "required": True,
+                        },
+                    ],
+                    "Publish Event",
+                )
+            ],
+        }
+
     if sec == "requests":
         grievances = list(
-            GrievanceTicket.objects.filter(institution_id=inst_id, category="ACADEMIC").order_by(
-                "-created_at"
-            )[:40]
+            GrievanceTicket.objects.filter(institution_id=inst_id).order_by("-created_at")[:40]
         )
         rows = [
             [
@@ -1158,20 +1483,11 @@ def academic_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, A
             ]
             for g in grievances
         ]
-        if not rows:
-            apvs = list(
-                ApprovalRequest.objects.filter(institution_id=inst_id).order_by("-created_at")[:30]
-            )
-            rows = [
-                [
-                    str(a.id)[:8],
-                    names.get(str(a.requested_by_id), "-"),
-                    a.title,
-                    fmt_date(a.created_at),
-                    a.status,
-                ]
-                for a in apvs
-            ]
+        open_tks = [
+            f"{g.id}|{g.ticket_number} — {g.subject}"
+            for g in grievances
+            if g.status not in {"RESOLVED", "CLOSED"}
+        ]
         return {
             "page_title": "Academic Requests",
             "subtitle": "Academic petitions, credit waivers, and registration appeals.",
@@ -1180,6 +1496,29 @@ def academic_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, A
                     "Academic Requests Queue",
                     ["Ref", "Submitted By", "Subject", "Date", "Status"],
                     rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Resolve Request / Grievance",
+                    "acad-req-resolve",
+                    url,
+                    [
+                        {
+                            "name": "ticket_id",
+                            "label": "Open Request",
+                            "type": "select",
+                            "required": True,
+                            "options": open_tks or ["NONE|No open requests"],
+                        },
+                        {
+                            "name": "resolution_notes",
+                            "label": "Resolution Notes",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Resolve Request",
                 )
             ],
         }
@@ -1537,6 +1876,147 @@ def academic_admin_action(
             published_by_id=uid,
         )
         return ActionResult(True, f"Academic notice '{title}' published.", str(obj.id))
+
+    if action == "acad-adm-cycle":
+        yr_id = _split_opt(payload.get("academic_year_id"))
+        code = str(payload.get("code") or "").strip().upper()
+        name = str(payload.get("name") or "").strip()
+        sd = _safe_date(payload.get("start_date"), date.today())
+        ed = _safe_date(payload.get("end_date"), sd)
+        if yr_id in ("", "NONE") or not code or not name or not sd or not ed:
+            return ActionResult(False, "Academic year, code, title, and dates are required.")
+        if AdmissionCycle.objects.filter(institution_id=inst_id, code=code).exists():
+            return ActionResult(False, f"Admission cycle {code} already exists.")
+        obj = AdmissionCycle.objects.create(
+            institution_id=inst_id,
+            academic_year_id=yr_id,
+            code=code,
+            name=name,
+            start_date=sd,
+            end_date=ed,
+            is_active=True,
+        )
+        return ActionResult(True, f"Admission cycle {code} created.", str(obj.id))
+
+    if action == "acad-adm-decide":
+        aid = _split_opt(payload.get("application_id"))
+        app = (
+            AdmissionApplication.objects.select_related("cycle")
+            .filter(institution_id=inst_id, id=aid)
+            .first()
+        )
+        if not app:
+            return ActionResult(False, "Admission application not found.")
+        target_status = str(payload.get("status") or "SHORTLISTED")
+        with transaction.atomic():
+            app.status = target_status
+            app.save(update_fields=["status", "updated_at"])
+            if target_status == "OFFERED":
+                AdmissionOffer.objects.get_or_create(
+                    institution_id=inst_id,
+                    application=app,
+                    defaults={
+                        "offer_number": f"OFF-{app.application_number}",
+                        "status": "ISSUED",
+                    },
+                )
+            elif target_status == "ENROLLED":
+                u = User.objects.filter(institution_id=inst_id, email__iexact=app.email).first()
+                if u is None:
+                    u = User(
+                        institution_id=inst_id,
+                        email=app.email,
+                        full_name=app.applicant_name,
+                        phone=app.phone,
+                        is_active=True,
+                    )
+                    u.set_password("Welcome@2026")
+                    u.save()
+                if not StudentRecord.objects.filter(
+                    institution_id=inst_id, email__iexact=app.email
+                ).exists():
+                    cnt = StudentRecord.objects.filter(institution_id=inst_id).count() + 1
+                    prog = Programme.objects.filter(id=app.programme_id).first()
+                    StudentRecord.objects.create(
+                        institution_id=inst_id,
+                        user=u,
+                        application=app,
+                        admission_number=f"ADM{cnt:04d}",
+                        roll_number=f"26{prog.code[:3].upper() if prog else 'GEN'}{cnt:03d}",
+                        full_name=app.applicant_name,
+                        email=app.email,
+                        phone=app.phone,
+                        programme_id=app.programme_id,
+                        department_id=prog.department_id if prog else None,
+                        admission_year=date.today().year,
+                        current_semester=1,
+                        status="ACTIVE",
+                    )
+                role_obj = Role.objects.filter(institution_id=inst_id, code="STUDENT").first()
+                if role_obj:
+                    UserRoleAssignment.objects.get_or_create(
+                        institution_id=inst_id,
+                        user=u,
+                        role=role_obj,
+                        defaults={"is_active": True},
+                    )
+                StudentFeeAccount.objects.get_or_create(
+                    institution_id=inst_id,
+                    student_user_id=u.id,
+                    defaults={"account_ref": f"FA-{str(u.id)[:8].upper()}"},
+                )
+                seat = SeatMatrix.objects.filter(
+                    institution_id=inst_id,
+                    cycle=app.cycle,
+                    programme_id=app.programme_id,
+                ).first()
+                if seat:
+                    seat.filled_seats += 1
+                    seat.save(update_fields=["filled_seats", "updated_at"])
+        return ActionResult(
+            True, f"Application {app.application_number} -> {app.status}.", str(app.id)
+        )
+
+    if action == "acad-req-resolve":
+        tid = _split_opt(payload.get("ticket_id"))
+        notes = str(payload.get("resolution_notes") or "").strip()
+        tk = GrievanceTicket.objects.filter(institution_id=inst_id, id=tid).first()
+        if not tk or not notes:
+            return ActionResult(False, "Open request and resolution notes are required.")
+        tk.status = "RESOLVED"
+        tk.resolution_notes = notes
+        tk.resolved_at = datetime.now(UTC)
+        tk.save(update_fields=["status", "resolution_notes", "resolved_at", "updated_at"])
+        return ActionResult(True, f"Resolved request {tk.ticket_number}.", str(tk.id))
+
+    if action == "acad-drive":
+        eid = _split_opt(payload.get("employer_id"))
+        title = str(payload.get("title") or "").strip()
+        dd = _safe_date(payload.get("drive_date"), date.today())
+        if eid in ("", "NONE") or not title or not dd:
+            return ActionResult(False, "Employer, title, and date are required.")
+        obj = PlacementDrive.objects.create(
+            institution_id=inst_id,
+            employer_id=eid,
+            title=title,
+            drive_type=str(payload.get("drive_type") or "FULL_TIME"),
+            min_cgpa=_safe_dec(payload.get("min_cgpa"), "6.5"),
+            ctc_lpa=_safe_dec(payload.get("ctc_lpa"), "8.0"),
+            drive_date=dd,
+            is_open=True,
+        )
+        return ActionResult(True, f"Placement drive '{title}' scheduled.", str(obj.id))
+
+    if action == "acad-alumni-event":
+        title = str(payload.get("title") or "").strip()
+        ed = _safe_date(payload.get("event_date"), date.today())
+        loc = str(payload.get("location") or "").strip()
+        if not title or not ed or not loc:
+            return ActionResult(False, "Title, date, and venue are required.")
+        obj = AlumniEvent.objects.create(
+            institution_id=inst_id, title=title, event_date=ed, location=loc
+        )
+        return ActionResult(True, f"Alumni event '{title}' published.", str(obj.id))
 
     return ActionResult(False, f"Unsupported academic admin action: {action}")
 
@@ -2203,6 +2683,150 @@ def exam_controller_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, 
             ],
         }
 
+    if sec == "convocation":
+        events = list(
+            ConvocationEvent.objects.filter(institution_id=inst_id).order_by("-ceremony_date")
+        )
+        apps = list(GraduationApplication.objects.filter(institution_id=inst_id)[:40])
+        certs = list(
+            DegreeCertificate.objects.select_related("convocation")
+            .filter(institution_id=inst_id)
+            .order_by("-issued_at")[:40]
+        )
+        reissues = list(
+            CertificateReissueRequest.objects.select_related("original_certificate").filter(
+                institution_id=inst_id
+            )[:25]
+        )
+        ev_opts = [f"{e.id}|{e.code} — {e.name}" for e in events]
+        grad_stud_opts = [
+            f"{a.student_user_id}|"
+            + (
+                slookup[str(a.student_user_id)].full_name
+                if str(a.student_user_id) in slookup
+                else str(a.student_user_id)[:8]
+            )
+            + f" ({a.status})"
+            for a in apps
+        ]
+        return {
+            "page_title": "Convocation & Degree Certificates",
+            "subtitle": "Graduation applications, convocation ceremonies, and verified degrees.",
+            "sections": [
+                table_spec(
+                    "Convocation Ceremonies",
+                    ["Code", "Name", "Date", "Venue"],
+                    [[e.code, e.name, fmt_date(e.ceremony_date), e.venue] for e in events],
+                ),
+                table_spec(
+                    "Graduation Applications",
+                    ["Student", "Credit Check", "Clearance", "Status"],
+                    [
+                        [
+                            slookup[str(a.student_user_id)].full_name
+                            if str(a.student_user_id) in slookup
+                            else names.get(str(a.student_user_id), "-"),
+                            "Passed" if a.credit_check_passed else "Pending",
+                            "Passed" if a.clearance_passed else "Pending",
+                            a.status,
+                        ]
+                        for a in apps
+                    ],
+                ),
+                table_spec(
+                    "Issued Degree Certificates",
+                    ["Cert #", "Student", "Programme", "CGPA", "Class", "Issued"],
+                    [
+                        [
+                            c.certificate_number,
+                            slookup[str(c.student_user_id)].full_name
+                            if str(c.student_user_id) in slookup
+                            else names.get(str(c.student_user_id), "-"),
+                            c.programme_name,
+                            str(c.cgpa),
+                            c.award_class,
+                            fmt_date(c.issued_at),
+                        ]
+                        for c in certs
+                    ],
+                ),
+                table_spec(
+                    "Reissue Requests",
+                    ["Certificate #", "Reason", "Fee Cleared", "Status"],
+                    [
+                        [
+                            r.original_certificate.certificate_number,
+                            r.reason,
+                            "Yes" if r.fee_cleared else "No",
+                            r.status,
+                        ]
+                        for r in reissues
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Create Convocation Ceremony",
+                    "exm-convocation",
+                    url,
+                    [
+                        {
+                            "name": "code",
+                            "label": "Ceremony Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "CONV-2026",
+                        },
+                        {"name": "name", "label": "Title", "type": "text", "required": True},
+                        {
+                            "name": "ceremony_date",
+                            "label": "Ceremony Date",
+                            "type": "date",
+                            "required": True,
+                        },
+                        {"name": "venue", "label": "Venue", "type": "text", "required": True},
+                    ],
+                    "Create Ceremony",
+                ),
+                form_spec(
+                    "Issue Degree Certificate",
+                    "exm-degree",
+                    url,
+                    [
+                        {
+                            "name": "convocation_id",
+                            "label": "Convocation",
+                            "type": "select",
+                            "required": True,
+                            "options": ev_opts or ["NONE|Create Convocation first"],
+                        },
+                        {
+                            "name": "student_user_id",
+                            "label": "Graduating Student",
+                            "type": "select",
+                            "required": True,
+                            "options": grad_stud_opts or ["NONE|No applications"],
+                        },
+                        {
+                            "name": "programme_name",
+                            "label": "Programme",
+                            "type": "text",
+                            "required": True,
+                            "default": "B.Tech Computer Science",
+                        },
+                        {
+                            "name": "cgpa",
+                            "label": "Final CGPA",
+                            "type": "number",
+                            "required": True,
+                            "default": "8.50",
+                        },
+                    ],
+                    "Issue Certificate",
+                ),
+            ],
+        }
+
     if sec == "incidents":
         incs = list(
             AntiRaggingIncident.objects.filter(institution_id=inst_id).order_by("-incident_date")[
@@ -2445,10 +3069,38 @@ def exam_controller_action(
         sess = ExamSession.objects.filter(institution_id=inst_id, id=sess_id).first()
         if not sess:
             return ActionResult(False, "Exam session not found.")
-        sess.results_published = True
-        sess.published_at = datetime.now(UTC)
-        sess.save(update_fields=["results_published", "published_at", "updated_at"])
-        return ActionResult(True, f"Published results for {sess.code}.", str(sess.id))
+        now_utc = datetime.now(UTC)
+        with transaction.atomic():
+            sess.results_published = True
+            sess.published_at = now_utc
+            sess.save(update_fields=["results_published", "published_at", "updated_at"])
+            by_student: dict[Any, list[ExamMarksEntry]] = {}
+            for m in ExamMarksEntry.objects.filter(institution_id=inst_id, exam_session=sess):
+                by_student.setdefault(m.student_user_id, []).append(m)
+            for suid, entries in by_student.items():
+                tot_cr = sum((e.credits for e in entries), Decimal("0"))
+                earned_cr = sum((e.credits for e in entries if e.passed), Decimal("0"))
+                pts = sum((e.credits * e.grade_point for e in entries), Decimal("0"))
+                sgpa = (pts / tot_cr).quantize(Decimal("0.01")) if tot_cr > 0 else Decimal("0")
+                status = "PASS" if all(e.passed for e in entries) else "FAIL"
+                StudentSemesterResult.objects.update_or_create(
+                    institution_id=inst_id,
+                    exam_session=sess,
+                    student_user_id=suid,
+                    defaults={
+                        "total_credits": tot_cr,
+                        "earned_credits": earned_cr,
+                        "sgpa": sgpa,
+                        "cgpa": sgpa,
+                        "result_status": status,
+                        "published_at": now_utc,
+                    },
+                )
+        return ActionResult(
+            True,
+            f"Published results for {sess.code} ({len(by_student)} students).",
+            str(sess.id),
+        )
 
     if action == "exm-reval":
         rev_id = _split_opt(payload.get("reval_id"))
@@ -2481,5 +3133,41 @@ def exam_controller_action(
             status="REPORTED",
         )
         return ActionResult(True, f"Incident {obj.incident_number} recorded.", str(obj.id))
+
+    if action == "exm-convocation":
+        code = str(payload.get("code") or "").strip().upper()
+        name = str(payload.get("name") or "").strip()
+        cd = _safe_date(payload.get("ceremony_date"), date.today())
+        venue = str(payload.get("venue") or "").strip()
+        if not code or not name or not cd or not venue:
+            return ActionResult(False, "Code, title, date, and venue are required.")
+        obj = ConvocationEvent.objects.create(
+            institution_id=inst_id, code=code, name=name, ceremony_date=cd, venue=venue
+        )
+        return ActionResult(True, f"Convocation {code} created.", str(obj.id))
+
+    if action == "exm-degree":
+        cid = _split_opt(payload.get("convocation_id"))
+        suid = _split_opt(payload.get("student_user_id"))
+        pname = str(payload.get("programme_name") or "").strip()
+        if cid in ("", "NONE") or suid in ("", "NONE") or not pname:
+            return ActionResult(False, "Convocation, student, and programme are required.")
+        cnt = DegreeCertificate.objects.filter(institution_id=inst_id).count() + 1
+        cgpa = _safe_dec(payload.get("cgpa"), "8.0")
+        cls = "First Class with Distinction" if cgpa >= Decimal("7.5") else "First Class"
+        obj = DegreeCertificate.objects.create(
+            institution_id=inst_id,
+            student_user_id=suid,
+            convocation_id=cid,
+            certificate_type="DEGREE",
+            certificate_number=f"DEG-{date.today().year}-{cnt:05d}",
+            verification_code=f"VER-{cnt:06d}",
+            programme_name=pname,
+            cgpa=cgpa,
+            award_class=cls,
+        )
+        return ActionResult(
+            True, f"Degree certificate {obj.certificate_number} issued.", str(obj.id)
+        )
 
     return ActionResult(False, f"Unsupported exam controller action: {action}")

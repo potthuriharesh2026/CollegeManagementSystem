@@ -588,6 +588,22 @@ def get_faculty_section(*, tenant_id: str, section: str) -> dict[str, Any]:
             ],
         }
 
+    if sec == "payslips":
+        return {
+            "page_title": "My Payslips",
+            "subtitle": "Monthly salary statements for Dr. Priya Nair (EMP-CSE-014).",
+            "sections": [
+                {
+                    "title": "Salary Statements",
+                    "columns": ["Period", "Basic", "Allowances", "Deductions", "Net Pay", "Days"],
+                    "rows": [
+                        ["2026-12", "₹85,000.00", "₹17,000.00", "₹8,500.00", "₹93,500.00", "30"],
+                        ["2026-11", "₹85,000.00", "₹17,000.00", "₹8,500.00", "₹93,500.00", "30"],
+                    ],
+                }
+            ],
+        }
+
     if sec == "notifications":
         return {
             "page_title": "Notifications",
@@ -893,6 +909,44 @@ def get_hod_section(*, tenant_id: str, section: str) -> dict[str, Any]:
                         ["Block B", "Mr. Rajesh Kulkarni", "70", "96%"],
                     ],
                 },
+            ],
+        }
+
+    if sec == "payslips":
+        return {
+            "page_title": "My Payslips",
+            "subtitle": "Monthly salary statements for Dr. Rajesh Verma (EMP-CSE-001).",
+            "sections": [
+                {
+                    "title": "Salary Statements",
+                    "columns": ["Period", "Basic", "Allowances", "Deductions", "Net Pay", "Days"],
+                    "rows": [
+                        [
+                            "2026-12",
+                            "₹1,20,000.00",
+                            "₹24,000.00",
+                            "₹12,000.00",
+                            "₹1,32,000.00",
+                            "30",
+                        ],
+                    ],
+                }
+            ],
+        }
+
+    if sec == "placements":
+        return {
+            "page_title": "Department Placements & Internships",
+            "subtitle": "Campus recruitment drives, student offers, and internship tracking.",
+            "sections": [
+                {
+                    "title": "Active Placement Drives",
+                    "columns": ["Employer", "Role", "Min CGPA", "CTC (LPA)", "Status"],
+                    "rows": [
+                        ["Zoho Labs", "Software Engineer", "7.0", "10.5", "Open"],
+                        ["Infosys SP", "Specialist Programmer", "7.5", "9.5", "Open"],
+                    ],
+                }
             ],
         }
 

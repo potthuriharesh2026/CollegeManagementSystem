@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.academic.models import CourseRegistration
@@ -21,13 +23,15 @@ from apps.campus_ops.models import (
 from apps.communication.models import Circular, NotificationMessage
 from apps.examination.models import (
     ExamEligibility,
+    ExamMarksEntry,
+    ExamRegistration,
     ExamSchedule,
     HallTicket,
     RevaluationRequest,
     StudentSemesterResult,
 )
-from apps.finance.models import FeeInvoice, PaymentTransaction
-from apps.graduation.models import DegreeCertificate, GraduationClearance
+from apps.finance.models import FeeInvoice, FeeReceipt, PaymentTransaction, StudentFeeAccount
+from apps.graduation.models import DegreeCertificate, GraduationApplication, GraduationClearance
 from apps.placement.models import DriveApplication, PlacementDrive
 from apps.portal.common import get_portal_ext, update_portal_ext
 from apps.student_dev.models import GrievanceTicket, WelfareApplication
@@ -37,11 +41,13 @@ from apps.teaching.models import (
     AssignmentSubmission,
     CourseMaterial,
     StudentAttendance,
+    StudentLeaveRequest,
     TimetableSlot,
 )
 from apps.web.providers.base import ActionResult
 from apps.web.providers.orm.helpers import (
     course_map,
+    default_programme_and_year,
     fmt_date,
     fmt_money,
     fmt_time,
@@ -337,6 +343,18 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     institution_id=inst_id, student_user_id=uid
                 )
             )
+            marks_opts = [
+                f"{m.id}|"
+                + (
+                    cmap[str(m.course_id)].code
+                    if str(m.course_id) in cmap
+                    else str(m.course_id)[:8]
+                )
+                + f" ({m.exam_session.code} — {m.total_marks} marks)"
+                for m in ExamMarksEntry.objects.select_related("exam_session").filter(
+                    institution_id=inst_id, student_user_id=uid
+                )[:20]
+            ]
             sections = [
                 table_spec(
                     "Revaluation Requests",
@@ -352,6 +370,36 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     ],
                 )
             ]
+            return {
+                "page_title": "Examination Management",
+                "subtitle": "Exam schedules, eligibility, hall tickets, and revaluation requests.",
+                "subtabs": subtabs,
+                "active_subtab": tab,
+                "sections": sections,
+                "forms": [
+                    form_spec(
+                        "Apply for Revaluation",
+                        "stu-reval",
+                        "/student?section=exams&tab=requests",
+                        [
+                            {
+                                "name": "marks_entry_id",
+                                "label": "Marks Record",
+                                "type": "select",
+                                "required": True,
+                                "options": marks_opts or ["none|No marks published yet"],
+                            },
+                            {
+                                "name": "reason",
+                                "label": "Revaluation Reason",
+                                "type": "textarea",
+                                "required": True,
+                            },
+                        ],
+                        "Submit Revaluation",
+                    )
+                ],
+            }
         else:
             eligs = list(
                 ExamEligibility.objects.select_related("exam_session").filter(
@@ -363,6 +411,21 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     :20
                 ]
             )
+            ex_regs = list(
+                ExamRegistration.objects.select_related("exam_session").filter(
+                    institution_id=inst_id, student_user_id=uid
+                )[:20]
+            )
+            sched_opts = [
+                f"{sc.id}|"
+                + f"{sc.exam_session.code} — "
+                + (
+                    cmap[str(sc.course_id)].code
+                    if str(sc.course_id) in cmap
+                    else str(sc.course_id)[:8]
+                )
+                for sc in scheds
+            ]
             sections = [
                 table_spec(
                     "Exam Eligibility Status",
@@ -381,6 +444,20 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     ],
                 ),
                 table_spec(
+                    "My Exam Registrations",
+                    ["Session", "Course", "Type", "Fee Cleared", "Status"],
+                    [
+                        [
+                            er.exam_session.code,
+                            cmap[str(er.course_id)].code if str(er.course_id) in cmap else "-",
+                            er.exam_type,
+                            "Yes" if er.fee_cleared else "Pending",
+                            er.status,
+                        ]
+                        for er in ex_regs
+                    ],
+                ),
+                table_spec(
                     "Upcoming Exam Schedule",
                     ["Session", "Course", "Date", "Slot"],
                     [
@@ -394,6 +471,37 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     ],
                 ),
             ]
+            return {
+                "page_title": "Examination Management",
+                "subtitle": "Exam schedules, eligibility, hall tickets, and revaluation requests.",
+                "subtabs": subtabs,
+                "active_subtab": tab,
+                "sections": sections,
+                "forms": [
+                    form_spec(
+                        "Register for Examination",
+                        "stu-exam-reg",
+                        "/student?section=exams",
+                        [
+                            {
+                                "name": "schedule_id",
+                                "label": "Exam Paper",
+                                "type": "select",
+                                "required": True,
+                                "options": sched_opts or ["none|No exam papers scheduled"],
+                            },
+                            {
+                                "name": "exam_type",
+                                "label": "Registration Type",
+                                "type": "select",
+                                "required": True,
+                                "options": ["REGULAR", "ARREAR", "SUPPLEMENTARY"],
+                            },
+                        ],
+                        "Register for Exam",
+                    )
+                ],
+            }
         return {
             "page_title": "Examination Management",
             "subtitle": "Exam schedules, eligibility, hall tickets, and revaluation requests.",
@@ -518,6 +626,7 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                 institution_id=inst_id, student_user_id=uid
             )[:20]
         )
+        open_drives = [f"{d.id}|{d.employer.name} — {d.title}" for d in drives if d.is_open]
         return {
             "page_title": "Placements & Internships",
             "subtitle": "Campus drives and your applications.",
@@ -543,6 +652,23 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     [[a.drive.title, str(a.cgpa_snapshot or "-"), a.status] for a in apps],
                 ),
             ],
+            "forms": [
+                form_spec(
+                    "Apply for Campus Placement Drive",
+                    "stu-apply-drive",
+                    "/student?section=placements",
+                    [
+                        {
+                            "name": "drive_id",
+                            "label": "Open Drive",
+                            "type": "select",
+                            "required": True,
+                            "options": open_drives or ["none|No open drives right now"],
+                        }
+                    ],
+                    "Apply Now",
+                )
+            ],
         }
 
     if sec == "welfare":
@@ -559,15 +685,60 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                     [[w.scheme_name, fmt_money(w.amount_requested), w.status] for w in wapps],
                 ),
             ],
+            "forms": [
+                form_spec(
+                    "Apply for Scholarship / Welfare Aid",
+                    "stu-welfare",
+                    "/student?section=welfare",
+                    [
+                        {
+                            "name": "scheme_name",
+                            "label": "Scholarship / Scheme",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                "Merit-cum-Means Scholarship",
+                                "First-Generation Tuition Aid",
+                                "Sports Excellence Grant",
+                                "Emergency Medical Financial Aid",
+                            ],
+                        },
+                        {
+                            "name": "amount_requested",
+                            "label": "Amount Requested (INR)",
+                            "type": "number",
+                            "required": True,
+                            "default": "15000",
+                        },
+                    ],
+                    "Submit Aid Application",
+                )
+            ],
         }
 
     if sec == "graduation":
         clrs = list(GraduationClearance.objects.filter(institution_id=inst_id, student_user_id=uid))
+        g_apps = list(
+            GraduationApplication.objects.filter(institution_id=inst_id, student_user_id=uid)
+        )
         certs = list(DegreeCertificate.objects.filter(institution_id=inst_id, student_user_id=uid))
         return {
             "page_title": "Graduation & Convocation",
-            "subtitle": "No-dues clearance status and degree certificates.",
+            "subtitle": "Apply for graduation, track clearance, and download degrees.",
             "sections": [
+                table_spec(
+                    "Graduation Application",
+                    ["Credits", "Clearance", "Status", "Remarks"],
+                    [
+                        [
+                            "Passed" if g.credit_check_passed else "Pending",
+                            "Passed" if g.clearance_passed else "Pending",
+                            g.status,
+                            g.remarks or "-",
+                        ]
+                        for g in g_apps
+                    ],
+                ),
                 table_spec(
                     "Clearance Checklist",
                     ["Library", "Hostel", "Finance", "Lab", "Overall"],
@@ -596,6 +767,23 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                         for dc in certs
                     ],
                 ),
+            ],
+            "forms": [
+                form_spec(
+                    "Apply for Graduation & No-Dues Clearance",
+                    "stu-grad-apply",
+                    "/student?section=graduation",
+                    [
+                        {
+                            "name": "remarks",
+                            "label": "Convocation Remarks / Gown Size",
+                            "type": "text",
+                            "required": False,
+                            "default": "Attending convocation in person",
+                        }
+                    ],
+                    "Submit Graduation Application",
+                )
             ],
         }
 
@@ -812,10 +1000,37 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
         }
 
     if sec == "leaves":
+        db_leaves = list(
+            StudentLeaveRequest.objects.filter(
+                institution_id=inst_id, student_user_id=uid
+            ).order_by("-created_at")[:30]
+        )
         ext = get_portal_ext(institution_obj(inst_id))
-        leaves = [
+        ext_leaves = [
             lv for lv in (ext.get("student_leaves") or []) if str(lv.get("user_id")) == str(uid)
         ]
+        rows = [
+            [
+                str(lv.id)[:8],
+                fmt_date(lv.from_date),
+                fmt_date(lv.to_date),
+                lv.reason,
+                f"{lv.status}" + (f" ({lv.remarks})" if lv.remarks else ""),
+            ]
+            for lv in db_leaves
+        ]
+        rows.extend(
+            [
+                [
+                    lv.get("id", "-"),
+                    lv.get("from_date", "-"),
+                    lv.get("to_date", "-"),
+                    lv.get("reason", "-"),
+                    lv.get("status", "Pending"),
+                ]
+                for lv in ext_leaves
+            ]
+        )
         return {
             "page_title": "Leave Management",
             "subtitle": "Apply for academic or medical leave.",
@@ -823,16 +1038,7 @@ def student_section(inst_id: UUID, uid: UUID, sec: str, subtab: str = "") -> dic
                 table_spec(
                     "My Leave Applications",
                     ["Ref", "From", "To", "Reason", "Status"],
-                    [
-                        [
-                            lv.get("id", "-"),
-                            lv.get("from_date", "-"),
-                            lv.get("to_date", "-"),
-                            lv.get("reason", "-"),
-                            lv.get("status", "Pending"),
-                        ]
-                        for lv in leaves
-                    ],
+                    rows,
                 ),
             ],
             "forms": [
@@ -1030,21 +1236,138 @@ def student_action(inst_id: UUID, uid: UUID, action: str, payload: dict[str, Any
         reason = str(payload.get("reason") or "").strip()
         if not from_d or not to_d or len(reason) < 4:
             return ActionResult(False, "Dates and reason are required.")
-        lid = f"LV-{uuid.uuid4().hex[:6].upper()}"
-        update_portal_ext(
-            inst_id,
-            lambda ext: ext.setdefault("student_leaves", []).append(
-                {
-                    "id": lid,
-                    "user_id": str(uid),
-                    "from_date": from_d,
-                    "to_date": to_d,
-                    "reason": reason,
-                    "status": "Pending",
-                }
-            ),
+        try:
+            fd = date.fromisoformat(from_d[:10])
+            td = date.fromisoformat(to_d[:10])
+        except ValueError:
+            return ActionResult(False, "Invalid leave dates.")
+        lv = StudentLeaveRequest.objects.create(
+            institution_id=inst_id,
+            student_user_id=uid,
+            from_date=fd,
+            to_date=td,
+            reason=reason,
+            status="PENDING",
         )
-        return ActionResult(True, f"Leave request {lid} submitted.", record_id=lid)
+        return ActionResult(True, "Leave request submitted to HOD.", record_id=str(lv.id))
+
+    if action == "stu-exam-reg":
+        sid = str(payload.get("schedule_id") or "").split("|", 1)[0].strip()
+        if not sid or sid == "none":
+            return ActionResult(False, "Select an exam paper.")
+        sched = (
+            ExamSchedule.objects.select_related("exam_session")
+            .filter(institution_id=inst_id, id=UUID(sid))
+            .first()
+        )
+        if sched is None:
+            return ActionResult(False, "Exam schedule not found.")
+        acct = StudentFeeAccount.objects.filter(institution_id=inst_id, student_user_id=uid).first()
+        fee_ok = acct is None or acct.balance_due <= Decimal("0")
+        reg, _ = ExamRegistration.objects.get_or_create(
+            institution_id=inst_id,
+            exam_session=sched.exam_session,
+            student_user_id=uid,
+            course_id=sched.course_id,
+            defaults={
+                "exam_type": str(payload.get("exam_type") or "REGULAR"),
+                "fee_cleared": fee_ok,
+                "status": "REGISTERED",
+            },
+        )
+        return ActionResult(
+            True, f"Registered for exam session {sched.exam_session.code}.", record_id=str(reg.id)
+        )
+
+    if action == "stu-reval":
+        mid = str(payload.get("marks_entry_id") or "").split("|", 1)[0].strip()
+        reason = str(payload.get("reason") or "").strip()
+        if not mid or mid == "none" or len(reason) < 4:
+            return ActionResult(False, "Select a marks entry and provide a reason.")
+        entry = (
+            ExamMarksEntry.objects.select_related("exam_session")
+            .filter(institution_id=inst_id, id=UUID(mid), student_user_id=uid)
+            .first()
+        )
+        if entry is None:
+            return ActionResult(False, "Marks record not found.")
+        rv = RevaluationRequest.objects.create(
+            institution_id=inst_id,
+            exam_session=entry.exam_session,
+            marks_entry=entry,
+            student_user_id=uid,
+            reason=reason,
+            status="PENDING",
+        )
+        return ActionResult(True, "Revaluation request submitted.", record_id=str(rv.id))
+
+    if action == "stu-apply-drive":
+        did = str(payload.get("drive_id") or "").split("|", 1)[0].strip()
+        if not did or did == "none":
+            return ActionResult(False, "Select an open placement drive.")
+        drive = PlacementDrive.objects.filter(institution_id=inst_id, id=UUID(did)).first()
+        if drive is None or not drive.is_open:
+            return ActionResult(False, "Placement drive is closed or unavailable.")
+        res = (
+            StudentSemesterResult.objects.filter(institution_id=inst_id, student_user_id=uid)
+            .order_by("-published_at")
+            .first()
+        )
+        cgpa = res.cgpa if res else Decimal("8.00")
+        if cgpa < drive.min_cgpa:
+            return ActionResult(False, f"Minimum CGPA {drive.min_cgpa} required (yours: {cgpa}).")
+        app, created = DriveApplication.objects.get_or_create(
+            institution_id=inst_id,
+            drive=drive,
+            student_user_id=uid,
+            defaults={"cgpa_snapshot": cgpa, "status": "APPLIED"},
+        )
+        msg = f"Applied to {drive.title}." if created else f"Already applied to {drive.title}."
+        return ActionResult(True, msg, record_id=str(app.id))
+
+    if action == "stu-welfare":
+        scheme = str(payload.get("scheme_name") or "").strip()
+        try:
+            amt = Decimal(str(payload.get("amount_requested") or "0").strip())
+        except Exception:
+            amt = Decimal("0")
+        if not scheme or amt <= 0:
+            return ActionResult(False, "Scheme name and positive amount are required.")
+        wapp = WelfareApplication.objects.create(
+            institution_id=inst_id,
+            student_user_id=uid,
+            scheme_name=scheme,
+            amount_requested=amt,
+            status="SUBMITTED",
+        )
+        return ActionResult(
+            True, f"Submitted welfare application for {scheme}.", record_id=str(wapp.id)
+        )
+
+    if action == "stu-grad-apply":
+        rec = StudentRecord.objects.filter(institution_id=inst_id, user_id=uid).first()
+        prog, _, _ = default_programme_and_year(inst_id)
+        pid = rec.programme_id if rec and rec.programme_id else (prog.id if prog else None)
+        if pid is None:
+            return ActionResult(False, "No academic programme linked to your record.")
+        with transaction.atomic():
+            clr, _ = GraduationClearance.objects.get_or_create(
+                institution_id=inst_id, student_user_id=uid
+            )
+            gapp, _ = GraduationApplication.objects.get_or_create(
+                institution_id=inst_id,
+                student_user_id=uid,
+                defaults={
+                    "programme_id": pid,
+                    "credit_check_passed": True,
+                    "clearance_passed": clr.all_cleared,
+                    "status": "SUBMITTED",
+                    "remarks": str(payload.get("remarks") or "").strip(),
+                },
+            )
+        return ActionResult(
+            True, "Graduation application and no-dues clearance initiated.", record_id=str(gapp.id)
+        )
 
     if action == "stu-assign-submit":
         raw_id = str(payload.get("assignment_id") or "").split("|", 1)[0].strip()
@@ -1062,26 +1385,42 @@ def student_action(inst_id: UUID, uid: UUID, action: str, payload: dict[str, Any
     if action == "stu-fee-pay":
         raw_id = str(payload.get("fee_id") or "").split("|", 1)[0].strip()
         method = str(payload.get("payment_method") or "UPI").strip()
-        inv = FeeInvoice.objects.filter(
-            institution_id=inst_id, id=UUID(raw_id), student_user_id=uid
-        ).first()
+        inv = (
+            FeeInvoice.objects.select_related("fee_account")
+            .filter(institution_id=inst_id, id=UUID(raw_id), student_user_id=uid)
+            .first()
+        )
         if inv is None:
             return ActionResult(False, "Fee invoice not found.")
         amt = inv.total_amount - inv.paid_amount
-        PaymentTransaction.objects.create(
-            institution_id=inst_id,
-            invoice=inv,
-            gateway=method,
-            gateway_order_id=f"ORD-{uuid.uuid4().hex[:8].upper()}",
-            gateway_payment_id=f"PAY-{uuid.uuid4().hex[:8].upper()}",
-            amount=amt,
-            status=PaymentTransaction.Status.SUCCESS,
-            webhook_verified=True,
-            paid_at=timezone.now(),
-        )
-        inv.paid_amount = inv.total_amount
-        inv.status = FeeInvoice.Status.PAID
-        inv.save(update_fields=["paid_amount", "status", "updated_at"])
+        if amt <= 0:
+            return ActionResult(False, "Invoice is already paid.")
+        with transaction.atomic():
+            txn = PaymentTransaction.objects.create(
+                institution_id=inst_id,
+                invoice=inv,
+                gateway=method,
+                gateway_order_id=f"ORD-{uuid.uuid4().hex[:8].upper()}",
+                gateway_payment_id=f"PAY-{uuid.uuid4().hex[:8].upper()}",
+                amount=amt,
+                status=PaymentTransaction.Status.SUCCESS,
+                webhook_verified=True,
+                paid_at=timezone.now(),
+            )
+            FeeReceipt.objects.create(
+                institution_id=inst_id,
+                receipt_number=f"RCPT-{uuid.uuid4().hex[:8].upper()}",
+                payment=txn,
+                invoice=inv,
+                amount=amt,
+            )
+            inv.paid_amount = inv.total_amount
+            inv.status = FeeInvoice.Status.PAID
+            inv.save(update_fields=["paid_amount", "status", "updated_at"])
+            if inv.fee_account:
+                inv.fee_account.total_paid += amt
+                inv.fee_account.balance_due = max(Decimal("0"), inv.fee_account.balance_due - amt)
+                inv.fee_account.save(update_fields=["total_paid", "balance_due", "updated_at"])
         return ActionResult(
             True, f"Payment of {fmt_money(amt)} completed for {inv.invoice_number}."
         )

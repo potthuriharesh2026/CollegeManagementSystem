@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -108,3 +108,64 @@ def course_map(inst_id: UUID) -> dict[str, Course]:
 
 def institution_obj(inst_id: UUID) -> Institution | None:
     return Institution.objects.filter(id=inst_id).first()
+
+
+def sync_graduation_clearance(inst_id: UUID, clr: Any) -> None:
+    """Recompute GraduationClearance.all_cleared and mirror onto GraduationApplication."""
+    from apps.graduation.models import GraduationApplication
+
+    done = bool(
+        clr.library_cleared and clr.hostel_cleared and clr.finance_cleared and clr.lab_cleared
+    )
+    clr.all_cleared = done
+    if done and clr.cleared_at is None:
+        clr.cleared_at = datetime.now(UTC)
+    clr.save(
+        update_fields=[
+            "library_cleared",
+            "hostel_cleared",
+            "finance_cleared",
+            "lab_cleared",
+            "all_cleared",
+            "cleared_at",
+            "updated_at",
+        ]
+    )
+    GraduationApplication.objects.filter(
+        institution_id=inst_id, student_user_id=clr.student_user_id
+    ).update(clearance_passed=done)
+
+
+def create_workflow_request(
+    inst_id: UUID,
+    requested_by_id: UUID,
+    code: str,
+    name: str,
+    entity_type: str,
+    entity_id: UUID,
+    title: str,
+    payload: dict[str, Any] | None = None,
+) -> Any:
+    """Ensure a default ApprovalWorkflow exists and create a pending ApprovalRequest."""
+    from apps.system.models import ApprovalRequest, ApprovalWorkflow
+
+    wf, _ = ApprovalWorkflow.objects.get_or_create(
+        institution_id=inst_id,
+        code=code,
+        defaults={
+            "name": name,
+            "entity_type": entity_type,
+            "steps_config": [{"order": 1, "role": "HOD"}, {"order": 2, "role": "PRINCIPAL"}],
+            "is_active": True,
+        },
+    )
+    return ApprovalRequest.objects.create(
+        institution_id=inst_id,
+        workflow=wf,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        title=title,
+        payload=payload or {},
+        requested_by_id=requested_by_id,
+        status="PENDING",
+    )

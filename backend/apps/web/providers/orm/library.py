@@ -326,12 +326,9 @@ def get_library_section(
     all_books = list(LibraryBook.objects.filter(institution_id=inst_id))
     active_loans = [ln for ln in loans if ln.status == LibraryLoan.Status.ISSUED]
     overdue_loans = [ln for ln in active_loans if ln.due_date < today]
-    pending_fines = (
-        LibraryFine.objects.filter(institution_id=inst_id, outstanding_amount__gt=0).aggregate(
-            total=Sum("outstanding_amount")
-        )["total"]
-        or Decimal("0.00")
-    )
+    pending_fines = LibraryFine.objects.filter(
+        institution_id=inst_id, outstanding_amount__gt=0
+    ).aggregate(total=Sum("outstanding_amount"))["total"] or Decimal("0.00")
     active_members = StudentRecord.objects.filter(institution_id=inst_id).count()
     cat_summary: dict[str, dict[str, int]] = {}
     for b in all_books:
@@ -394,9 +391,7 @@ def get_library_section(
             },
             {
                 "label": "Pending No-Dues",
-                "value": str(
-                    sum(1 for n in no_dues if n.status == LibraryNoDues.Status.PENDING)
-                ),
+                "value": str(sum(1 for n in no_dues if n.status == LibraryNoDues.Status.PENDING)),
                 "href": "/library?section=no-dues",
             },
         ],
@@ -447,9 +442,7 @@ def get_library_section(
             for r in reservations
             if r.status in {LibraryReservation.Status.PENDING, LibraryReservation.Status.READY}
         ][:5],
-        "category_summary": [
-            {"category": k, **v} for k, v in sorted(cat_summary.items())
-        ],
+        "category_summary": [{"category": k, **v} for k, v in sorted(cat_summary.items())],
         "digital_count": len(digital),
         "physical_count": sum(b.total_copies for b in all_books),
     }

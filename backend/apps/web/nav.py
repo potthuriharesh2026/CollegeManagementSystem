@@ -93,6 +93,7 @@ FACULTY_NAV: tuple[NavItem, ...] = (
     NavItem("research", "Research & Publications", "award"),
     NavItem("naac", "NAAC Contributions", "shield"),
     NavItem("leaves", "Leave Requests", "clock"),
+    NavItem("payslips", "My Payslips", "credit-card"),
     NavItem("notifications", "Notifications", "bell"),
 )
 
@@ -108,6 +109,8 @@ HOD_NAV: tuple[NavItem, ...] = (
     NavItem("mentoring", "Mentoring Overview", "users"),
     NavItem("naac", "NAAC Verification", "shield"),
     NavItem("resources", "Labs, Inventory & Facilities", "building"),
+    NavItem("placements", "Dept Placements & Drives", "briefcase"),
+    NavItem("payslips", "My Payslips", "credit-card"),
     NavItem("notices", "Department Notices", "bell"),
 )
 
@@ -117,6 +120,7 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
     "hod": HOD_NAV,
     "academic_admin": (
         NavItem("overview", "Overview", "home"),
+        NavItem("admissions", "Admissions & Intake", "users"),
         NavItem("academic-years", "Academic Years", "calendar"),
         NavItem("courses", "Courses & Branches", "book"),
         NavItem("regulations", "Regulations", "shield"),
@@ -131,6 +135,8 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("calendar", "Academic Calendar", "calendar"),
         NavItem("timetable", "Master Timetable", "calendar"),
         NavItem("progression", "Semester Progression", "award"),
+        NavItem("placements", "Placements & Drives", "briefcase"),
+        NavItem("alumni", "Alumni Relations", "users"),
         NavItem("requests", "Academic Requests", "message-square"),
         NavItem("notices", "Academic Notices", "bell"),
     ),
@@ -143,6 +149,8 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("concessions", "Concessions & Refunds", "file"),
         NavItem("expenses", "Institutional Expenses", "bar-chart"),
         NavItem("budgets", "Department Budgets", "building"),
+        NavItem("ledger", "Ledger & Reconciliation", "file-text"),
+        NavItem("procurement", "Purchase Orders", "clipboard"),
         NavItem("payroll", "Staff Payroll", "briefcase"),
     ),
     "exam_controller": (
@@ -156,6 +164,7 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("marks", "Marks Moderation", "bar-chart"),
         NavItem("results", "Results Processing", "award"),
         NavItem("revaluation", "Revaluation & Recounting", "message-square"),
+        NavItem("convocation", "Convocation & Degrees", "graduation-cap"),
         NavItem("incidents", "Incidents & Malpractice", "shield"),
     ),
     "library": (
@@ -179,8 +188,11 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("transport", "Transport Operations", "bus"),
         NavItem("hostel", "Hostel Operations", "building"),
         NavItem("maintenance", "Maintenance Tickets", "settings"),
+        NavItem("bookings", "Facility Bookings & Assets", "calendar"),
+        NavItem("visitors", "Gate & Visitor Log", "users"),
         NavItem("reports", "Work Reports", "file-text"),
         NavItem("leaves", "Leave Requests", "clock"),
+        NavItem("payslips", "My Payslips", "credit-card"),
     ),
     "parent": (
         NavItem("overview", "Overview", "home"),
@@ -198,6 +210,7 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("results", "Result Publication", "award"),
         NavItem("departments", "Departments Overview", "building"),
         NavItem("accreditation", "Accreditation Summary", "shield"),
+        NavItem("admissions-placements", "Admissions & Placements", "briefcase"),
         NavItem("circulars", "Institutional Circulars", "bell"),
         NavItem("analytics", "Institutional Analytics", "bar-chart"),
     ),
@@ -206,9 +219,12 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("institution", "Institution Profile", "building"),
         NavItem("departments", "Departments", "grid"),
         NavItem("staff", "Staff Accounts", "users"),
+        NavItem("hr-ops", "HR Operations & Hiring", "briefcase"),
         NavItem("students", "Student Accounts", "graduation-cap"),
         NavItem("rbac", "Roles & Permissions", "shield"),
         NavItem("workflows", "Approval Workflows", "clipboard"),
+        NavItem("governance", "Backups & API Keys", "settings"),
+        NavItem("privacy", "DPDP Compliance", "shield"),
         NavItem("audit", "Audit Logs", "file-text"),
     ),
 }

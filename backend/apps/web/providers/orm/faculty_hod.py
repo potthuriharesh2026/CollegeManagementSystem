@@ -16,32 +16,77 @@ from apps.admission.models import StudentRecord
 from apps.campus_ops.models import HostelRoom, InventoryItem, Laboratory, TransportRoute
 from apps.communication.models import Circular, NotificationMessage
 from apps.examination.models import ExamMarksEntry, ExamSession, StudentSemesterResult
-from apps.hr.models import Employee, LeaveRequest, LeaveType
+from apps.graduation.models import GraduationClearance
+from apps.hr.models import Employee, LeaveRequest, LeaveType, Payslip
+from apps.placement.models import (
+    InternshipLog,
+    PlacementDrive,
+    PlacementOffer,
+)
 from apps.research.models import PatentRecord, Publication, ResearchGrant
 from apps.student_dev.models import GrievanceTicket, MentoringLog
-from apps.system.models import Department, User
+from apps.system.models import ApprovalRequest, Department, User
 from apps.teaching.models import (
     Assignment,
     AssignmentSubmission,
     ClassSession,
     CourseMaterial,
     StudentAttendance,
+    StudentLeaveRequest,
     TimetableSlot,
 )
 from apps.web.providers.base import ActionResult
 from apps.web.providers.orm.helpers import (
     course_map,
+    create_workflow_request,
     fmt_date,
     fmt_money,
     fmt_time,
     form_spec,
     offering_map,
     student_lookup,
+    sync_graduation_clearance,
     table_spec,
     user_name_map,
 )
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _employee_payslips_view(inst_id: UUID, uid: UUID) -> dict[str, Any]:
+    emp = Employee.objects.filter(institution_id=inst_id, user_id=uid).first()
+    slips = (
+        list(
+            Payslip.objects.select_related("payroll_run")
+            .filter(institution_id=inst_id, employee=emp)
+            .order_by("-payroll_run__year", "-payroll_run__month")[:24]
+        )
+        if emp
+        else []
+    )
+    return {
+        "page_title": "My Payslips",
+        "subtitle": f"Monthly salary statements for {emp.full_name} ({emp.employee_code})"
+        if emp
+        else "No linked employee payroll record found.",
+        "sections": [
+            table_spec(
+                "Salary Statements",
+                ["Period", "Basic", "Allowances", "Deductions", "Net Pay", "Days"],
+                [
+                    [
+                        f"{s.payroll_run.year}-{s.payroll_run.month:02d}",
+                        fmt_money(s.basic_pay),
+                        fmt_money(s.allowances),
+                        fmt_money(s.deductions),
+                        fmt_money(s.net_pay),
+                        str(s.payable_days),
+                    ]
+                    for s in slips
+                ],
+            )
+        ],
+    }
 
 
 def faculty_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
@@ -640,6 +685,9 @@ def faculty_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
             ],
         }
 
+    if sec == "payslips":
+        return _employee_payslips_view(inst_id, uid)
+
     if sec == "notifications":
         notes = list(
             NotificationMessage.objects.filter(
@@ -812,7 +860,7 @@ def faculty_action(inst_id: UUID, uid: UUID, action: str, payload: dict[str, Any
             return ActionResult(False, "Employee profile, leave type, and dates are required.")
         d1, d2 = date.fromisoformat(fd), date.fromisoformat(td)
         days = max(1, (d2 - d1).days + 1)
-        LeaveRequest.objects.create(
+        lv = LeaveRequest.objects.create(
             institution_id=inst_id,
             employee=emp,
             leave_type_id=UUID(lt_id),
@@ -821,7 +869,17 @@ def faculty_action(inst_id: UUID, uid: UUID, action: str, payload: dict[str, Any
             days_count=Decimal(str(days)),
             reason=reason,
         )
-        return ActionResult(True, "Leave request submitted to HOD.")
+        create_workflow_request(
+            inst_id=inst_id,
+            requested_by_id=uid,
+            code="LEAVE-APR",
+            name="Staff & Faculty Leave Approval",
+            entity_type="LeaveRequest",
+            entity_id=lv.id,
+            title=f"Leave Request: {emp.full_name} ({days} days)",
+            payload={"from_date": fd, "to_date": td, "reason": reason},
+        )
+        return ActionResult(True, "Leave request submitted to HOD.", record_id=str(lv.id))
 
     return ActionResult(False, f"Unsupported Faculty action '{action}'.")
 
@@ -1010,10 +1068,15 @@ def hod_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
             .filter(institution_id=inst_id)
             .order_by("-created_at")[:30]
         )
+        stu_leaves = list(
+            StudentLeaveRequest.objects.filter(institution_id=inst_id).order_by("-created_at")[:30]
+        )
         tks = list(
-            GrievanceTicket.objects.filter(institution_id=inst_id).order_by("-created_at")[:20]
+            GrievanceTicket.objects.filter(institution_id=inst_id).order_by("-created_at")[:30]
         )
         pending_lvs = [lv for lv in leaves if str(lv.status).upper() == "PENDING"]
+        pending_stu = [sl for sl in stu_leaves if str(sl.status).upper() == "PENDING"]
+        open_tks = [t for t in tks if str(t.status).upper() not in {"RESOLVED", "CLOSED"}]
         forms = []
         if pending_lvs:
             forms.append(
@@ -1043,12 +1106,73 @@ def hod_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
                     "Submit Decision",
                 )
             )
+        if pending_stu:
+            forms.append(
+                form_spec(
+                    "Decide Student Leave Request",
+                    "hod-stu-leave",
+                    "/hod?section=approvals",
+                    [
+                        {
+                            "name": "student_leave_id",
+                            "label": "Student Leave",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                f"{sl.id}|"
+                                + (
+                                    slookup[str(sl.student_user_id)].full_name
+                                    if str(sl.student_user_id) in slookup
+                                    else str(sl.student_user_id)[:8]
+                                )
+                                + f" ({fmt_date(sl.from_date)} to {fmt_date(sl.to_date)})"
+                                for sl in pending_stu
+                            ],
+                        },
+                        {
+                            "name": "decision",
+                            "label": "Decision",
+                            "type": "select",
+                            "required": True,
+                            "options": ["APPROVED", "REJECTED"],
+                        },
+                        {"name": "remarks", "label": "Remarks", "type": "text", "required": False},
+                    ],
+                    "Update Student Leave",
+                )
+            )
+        if open_tks:
+            forms.append(
+                form_spec(
+                    "Resolve Student / Parent Request",
+                    "hod-ticket-resolve",
+                    "/hod?section=approvals",
+                    [
+                        {
+                            "name": "ticket_id",
+                            "label": "Open Ticket",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                f"{t.id}|{t.ticket_number} — {t.subject}" for t in open_tks
+                            ],
+                        },
+                        {
+                            "name": "resolution_notes",
+                            "label": "Resolution Notes",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Resolve Ticket",
+                )
+            )
         return {
             "page_title": "Approvals & Leaves",
-            "subtitle": "Department leave requests and student grievances.",
+            "subtitle": "Faculty/student leave requests and student grievances.",
             "sections": [
                 table_spec(
-                    "Leave Requests",
+                    "Faculty & Staff Leave Requests",
                     ["Employee", "From", "To", "Days", "Reason", "Status"],
                     [
                         [
@@ -1063,9 +1187,34 @@ def hod_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
                     ],
                 ),
                 table_spec(
-                    "Student Requests",
-                    ["Ticket", "Category", "Subject", "Status"],
-                    [[t.ticket_number, t.category, t.subject, t.status] for t in tks],
+                    "Student Leave Requests",
+                    ["Student", "From", "To", "Reason", "Status"],
+                    [
+                        [
+                            slookup[str(sl.student_user_id)].full_name
+                            if str(sl.student_user_id) in slookup
+                            else str(sl.student_user_id)[:8],
+                            fmt_date(sl.from_date),
+                            fmt_date(sl.to_date),
+                            sl.reason,
+                            sl.status,
+                        ]
+                        for sl in stu_leaves
+                    ],
+                ),
+                table_spec(
+                    "Student Requests & Grievances",
+                    ["Ticket", "Category", "Subject", "Resolution", "Status"],
+                    [
+                        [
+                            t.ticket_number,
+                            t.category,
+                            t.subject,
+                            t.resolution_notes or "-",
+                            t.status,
+                        ]
+                        for t in tks
+                    ],
                 ),
             ],
             "forms": forms,
@@ -1202,6 +1351,108 @@ def hod_section(inst_id: UUID, uid: UUID, sec: str) -> dict[str, Any]:
                     ],
                 ),
             ],
+            "forms": [
+                form_spec(
+                    "Approve Lab No-Dues Clearance",
+                    "hod-lab-nodues",
+                    "/hod?section=resources",
+                    [
+                        {
+                            "name": "clearance_id",
+                            "label": "Pending Lab Clearance",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                f"{c.id}|"
+                                + (
+                                    slookup[str(c.student_user_id)].full_name
+                                    if str(c.student_user_id) in slookup
+                                    else str(c.student_user_id)[:8]
+                                )
+                                for c in GraduationClearance.objects.filter(
+                                    institution_id=inst_id, lab_cleared=False
+                                )[:40]
+                            ]
+                            or ["none|All students lab-cleared"],
+                        }
+                    ],
+                    "Grant Lab Clearance",
+                )
+            ],
+        }
+
+    if sec == "payslips":
+        return _employee_payslips_view(inst_id, uid)
+
+    if sec == "placements":
+        slookup = student_lookup(inst_id)
+        drives = list(
+            PlacementDrive.objects.select_related("employer")
+            .filter(institution_id=inst_id)
+            .order_by("-drive_date")[:20]
+        )
+        offers = list(
+            PlacementOffer.objects.select_related("application__drive__employer").filter(
+                institution_id=inst_id
+            )[:30]
+        )
+        internships = list(
+            InternshipLog.objects.select_related("employer").filter(institution_id=inst_id)[:30]
+        )
+        return {
+            "page_title": "Department Placements & Internships",
+            "subtitle": "Campus recruitment drives, student offers, and internship tracking.",
+            "sections": [
+                table_spec(
+                    "Active Placement Drives",
+                    ["Employer", "Role", "Type", "Min CGPA", "CTC (LPA)", "Date", "Open"],
+                    [
+                        [
+                            d.employer.name,
+                            d.title,
+                            d.drive_type,
+                            str(d.min_cgpa),
+                            str(d.ctc_lpa or "-"),
+                            fmt_date(d.drive_date),
+                            "Open" if d.is_open else "Closed",
+                        ]
+                        for d in drives
+                    ],
+                ),
+                table_spec(
+                    "Student Placement Offers",
+                    ["Student", "Employer", "Role", "CTC (LPA)", "Accepted"],
+                    [
+                        [
+                            slookup[str(o.application.student_user_id)].full_name
+                            if str(o.application.student_user_id) in slookup
+                            else "-",
+                            o.application.drive.employer.name,
+                            o.role_title,
+                            str(o.ctc_lpa),
+                            "Accepted" if o.accepted else "Pending",
+                        ]
+                        for o in offers
+                    ],
+                ),
+                table_spec(
+                    "Internship Logs",
+                    ["Student", "Company", "Role", "Start", "End", "Completed"],
+                    [
+                        [
+                            slookup[str(i.student_user_id)].full_name
+                            if str(i.student_user_id) in slookup
+                            else "-",
+                            i.employer.name,
+                            i.role_title,
+                            fmt_date(i.start_date),
+                            fmt_date(i.end_date),
+                            "Yes" if i.completed else "Ongoing",
+                        ]
+                        for i in internships
+                    ],
+                ),
+            ],
         }
 
     if sec == "notices":
@@ -1266,7 +1517,45 @@ def hod_action(inst_id: UUID, uid: UUID, action: str, payload: dict[str, Any]) -
         lv.decided_by_id = uid
         lv.decided_at = timezone.now()
         lv.save(update_fields=["status", "decided_by_id", "decided_at", "updated_at"])
+        ApprovalRequest.objects.filter(
+            institution_id=inst_id, entity_type="LeaveRequest", entity_id=lv.id
+        ).update(status=str(lv.status).upper(), decided_at=lv.decided_at)
         return ActionResult(True, f"Leave request {dec.lower()}.")
+
+    if action == "hod-stu-leave":
+        sl_id = str(payload.get("student_leave_id") or "").split("|", 1)[0].strip()
+        dec = str(payload.get("decision") or "APPROVED").strip().upper()
+        sl = StudentLeaveRequest.objects.filter(institution_id=inst_id, id=UUID(sl_id)).first()
+        if sl is None:
+            return ActionResult(False, "Student leave request not found.")
+        sl.status = "APPROVED" if dec == "APPROVED" else "REJECTED"
+        sl.decided_by_id = uid
+        sl.remarks = str(payload.get("remarks") or "").strip()
+        sl.save(update_fields=["status", "decided_by_id", "remarks", "updated_at"])
+        return ActionResult(True, f"Student leave marked {sl.status}.", record_id=str(sl.id))
+
+    if action == "hod-ticket-resolve":
+        tid = str(payload.get("ticket_id") or "").split("|", 1)[0].strip()
+        notes = str(payload.get("resolution_notes") or "").strip()
+        tk = GrievanceTicket.objects.filter(institution_id=inst_id, id=UUID(tid)).first()
+        if tk is None or not notes:
+            return ActionResult(False, "Ticket and resolution notes are required.")
+        tk.status = "RESOLVED"
+        tk.resolution_notes = notes
+        tk.resolved_at = timezone.now()
+        tk.save(update_fields=["status", "resolution_notes", "resolved_at", "updated_at"])
+        return ActionResult(True, f"Resolved ticket {tk.ticket_number}.", record_id=str(tk.id))
+
+    if action == "hod-lab-nodues":
+        cid = str(payload.get("clearance_id") or "").split("|", 1)[0].strip()
+        if not cid or cid == "none":
+            return ActionResult(False, "No pending lab clearance selected.")
+        clr = GraduationClearance.objects.filter(institution_id=inst_id, id=UUID(cid)).first()
+        if clr is None:
+            return ActionResult(False, "Clearance record not found.")
+        clr.lab_cleared = True
+        sync_graduation_clearance(inst_id, clr)
+        return ActionResult(True, "Laboratory no-dues clearance granted.", record_id=str(clr.id))
 
     if action == "hod-naac-decide":
         eid = str(payload.get("evidence_id") or "").split("|", 1)[0].strip()

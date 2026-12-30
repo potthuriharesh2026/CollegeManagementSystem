@@ -17,38 +17,63 @@ from apps.accreditation.models import (
     EvidenceItem,
     IqacAuditReport,
 )
-from apps.admission.models import StudentGuardian, StudentRecord
+from apps.admission.models import AdmissionApplication, SeatMatrix, StudentGuardian, StudentRecord
 from apps.campus_ops.models import (
+    Asset,
     Facility,
+    FacilityBooking,
     HostelAllocation,
     HostelRoom,
+    InventoryItem,
     LibraryBook,
     LibraryLoan,
     MaintenanceTicket,
+    PurchaseOrder,
     TransportPass,
     TransportRoute,
+    VisitorLog,
 )
 from apps.communication.models import Circular
 from apps.examination.models import ExamSession, StudentSemesterResult
 from apps.finance.models import (
+    BankReconciliation,
     DepartmentBudget,
     FeeInvoice,
     FeeReceipt,
     FeeStructure,
+    JournalEntry,
+    LedgerAccount,
     PaymentTransaction,
     RefundRequest,
     StudentFeeAccount,
     Vendor,
     VendorBill,
 )
-from apps.graduation.models import GraduationClearance
-from apps.hr.models import Employee, LeaveBalance, LeaveRequest, LeaveType, PayrollRun, Payslip
+from apps.graduation.models import DegreeCertificate, GraduationClearance
+from apps.hr.models import (
+    Employee,
+    ExitRequest,
+    JobApplication,
+    JobPosting,
+    LeaveBalance,
+    LeaveRequest,
+    LeaveType,
+    PayrollRun,
+    Payslip,
+    PerformanceReview,
+    StaffAttendance,
+)
+from apps.placement.models import PlacementDrive, PlacementOffer
 from apps.student_dev.models import GrievanceTicket
 from apps.system.models import (
+    ApiKey,
     ApprovalRequest,
     ApprovalWorkflow,
     AuditLog,
+    BackupJob,
     Department,
+    DpdpConsent,
+    DpdpDataRequest,
     Institution,
     Role,
     User,
@@ -57,10 +82,12 @@ from apps.system.models import (
 from apps.teaching.models import StudentAttendance
 from apps.web.providers.base import ActionResult
 from apps.web.providers.orm.helpers import (
+    create_workflow_request,
     fmt_date,
     fmt_money,
     form_spec,
     student_lookup,
+    sync_graduation_clearance,
     table_spec,
     user_name_map,
 )
@@ -254,7 +281,33 @@ def accountant_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
                         {"name": "due_date", "label": "Due Date", "type": "date", "required": True},
                     ],
                     "Issue Invoice",
-                )
+                ),
+                form_spec(
+                    "Approve Finance No-Dues Clearance",
+                    "acc-clear-nodues",
+                    url,
+                    [
+                        {
+                            "name": "clearance_id",
+                            "label": "Pending Finance Clearance",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                f"{c.id}|"
+                                + (
+                                    slookup[str(c.student_user_id)].full_name
+                                    if str(c.student_user_id) in slookup
+                                    else str(c.student_user_id)[:8]
+                                )
+                                for c in GraduationClearance.objects.filter(
+                                    institution_id=inst_id, finance_cleared=False
+                                )[:40]
+                            ]
+                            or ["NONE|All students cleared"],
+                        }
+                    ],
+                    "Clear Finance Dues",
+                ),
             ],
         }
 
@@ -579,6 +632,167 @@ def accountant_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
             ],
         }
 
+    if sec == "ledger":
+        accts = list(LedgerAccount.objects.filter(institution_id=inst_id).order_by("code"))
+        journals = list(
+            JournalEntry.objects.filter(institution_id=inst_id).order_by("-entry_date")[:40]
+        )
+        recons = list(
+            BankReconciliation.objects.filter(institution_id=inst_id).order_by(
+                "-reconciliation_date"
+            )[:25]
+        )
+        return {
+            "page_title": "General Ledger & Bank Reconciliation",
+            "subtitle": "Chart of accounts, double-entry journal postings, and bank statements.",
+            "sections": [
+                table_spec(
+                    "Chart of Accounts",
+                    ["Code", "Account Name", "Type", "Balance"],
+                    [[a.code, a.name, a.account_type, fmt_money(a.balance)] for a in accts],
+                ),
+                table_spec(
+                    "Journal Entries",
+                    ["Entry #", "Date", "Reference", "Description", "Debit", "Credit"],
+                    [
+                        [
+                            j.entry_number,
+                            fmt_date(j.entry_date),
+                            j.reference_type or "-",
+                            j.description[:50],
+                            fmt_money(j.total_debit),
+                            fmt_money(j.total_credit),
+                        ]
+                        for j in journals
+                    ],
+                ),
+                table_spec(
+                    "Bank Reconciliations",
+                    ["Date", "Statement Ref", "Matched", "Unmatched", "Status"],
+                    [
+                        [
+                            fmt_date(r.reconciliation_date),
+                            r.statement_reference,
+                            f"{r.matched_count} ({fmt_money(r.matched_amount)})",
+                            fmt_money(r.unmatched_amount),
+                            r.status,
+                        ]
+                        for r in recons
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Post Journal Entry",
+                    "acc-journal",
+                    url,
+                    [
+                        {
+                            "name": "description",
+                            "label": "Description",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                        {
+                            "name": "reference_type",
+                            "label": "Category",
+                            "type": "select",
+                            "required": True,
+                            "options": ["TUITION", "GRANT", "PAYROLL", "VENDOR", "ADJUSTMENT"],
+                        },
+                    ],
+                    "Post Entry",
+                ),
+                form_spec(
+                    "Record Bank Reconciliation",
+                    "acc-reconcile",
+                    url,
+                    [
+                        {
+                            "name": "statement_reference",
+                            "label": "Statement Ref",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "matched_amount",
+                            "label": "Matched Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                    ],
+                    "Save Reconciliation",
+                ),
+            ],
+        }
+
+    if sec == "procurement":
+        pos = list(
+            PurchaseOrder.objects.filter(institution_id=inst_id).order_by("-created_at")[:50]
+        )
+        vmap = {str(v.id): v for v in Vendor.objects.filter(institution_id=inst_id)}
+        v_opts = [f"{vid}|{v.code} — {v.name}" for vid, v in vmap.items() if v.is_active]
+        dept_opts = [f"{did}|{d.code} — {d.name}" for did, d in depts.items()]
+        return {
+            "page_title": "Purchase Orders & Procurement",
+            "subtitle": "Departmental procurement orders, vendor commitments, and approvals.",
+            "sections": [
+                table_spec(
+                    "Purchase Orders",
+                    ["PO #", "Vendor", "Department", "Total Amount", "Status", "Received"],
+                    [
+                        [
+                            p.po_number,
+                            vmap[str(p.vendor_id)].name if str(p.vendor_id) in vmap else "-",
+                            depts[str(p.department_id)].code
+                            if p.department_id and str(p.department_id) in depts
+                            else "-",
+                            fmt_money(p.total_amount),
+                            p.status,
+                            fmt_date(p.received_at),
+                        ]
+                        for p in pos
+                    ],
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Issue Purchase Order",
+                    "acc-po",
+                    url,
+                    [
+                        {
+                            "name": "vendor_id",
+                            "label": "Vendor",
+                            "type": "select",
+                            "required": True,
+                            "options": v_opts or ["NONE|No active vendors"],
+                        },
+                        {
+                            "name": "department_id",
+                            "label": "Department",
+                            "type": "select",
+                            "required": True,
+                            "options": dept_opts or ["NONE|No departments"],
+                        },
+                        {
+                            "name": "total_amount",
+                            "label": "Order Total (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                    ],
+                    "Create PO",
+                )
+            ],
+        }
+
     if sec == "payroll":
         runs = list(PayrollRun.objects.filter(institution_id=inst_id).order_by("-year", "-month"))
         slips = list(
@@ -896,6 +1110,66 @@ def accountant_action(
             True, f"Processed payroll {yr}-{mo:02d} for {len(emps)} employees.", str(run.id)
         )
 
+    if action == "acc-journal":
+        desc = str(payload.get("description") or "").strip()
+        amt = _safe_dec(payload.get("amount"))
+        if not desc or amt <= 0:
+            return ActionResult(False, "Description and positive amount are required.")
+        cnt = JournalEntry.objects.filter(institution_id=inst_id).count() + 1
+        obj = JournalEntry.objects.create(
+            institution_id=inst_id,
+            entry_number=f"JE-{cnt:05d}",
+            reference_type=str(payload.get("reference_type") or "ADJUSTMENT"),
+            description=desc,
+            entry_date=date.today(),
+            total_debit=amt,
+            total_credit=amt,
+        )
+        return ActionResult(True, f"Posted journal entry {obj.entry_number}.", str(obj.id))
+
+    if action == "acc-reconcile":
+        ref = str(payload.get("statement_reference") or "").strip()
+        amt = _safe_dec(payload.get("matched_amount"))
+        if not ref or amt <= 0:
+            return ActionResult(False, "Statement reference and positive amount are required.")
+        obj = BankReconciliation.objects.create(
+            institution_id=inst_id,
+            reconciliation_date=date.today(),
+            statement_reference=ref,
+            matched_count=1,
+            matched_amount=amt,
+            unmatched_amount=Decimal("0"),
+            status="RECONCILED",
+        )
+        return ActionResult(True, f"Bank statement '{ref}' reconciled.", str(obj.id))
+
+    if action == "acc-po":
+        vid = _split_opt(payload.get("vendor_id"))
+        did = _split_opt(payload.get("department_id"))
+        amt = _safe_dec(payload.get("total_amount"))
+        if vid in ("", "NONE") or did in ("", "NONE") or amt <= 0:
+            return ActionResult(False, "Vendor, department, and positive amount are required.")
+        cnt = PurchaseOrder.objects.filter(institution_id=inst_id).count() + 1
+        obj = PurchaseOrder.objects.create(
+            institution_id=inst_id,
+            po_number=f"PO-{date.today().year}-{cnt:04d}",
+            vendor_id=vid,
+            department_id=did,
+            total_amount=amt,
+            status="APPROVED",
+            approved_by_id=UUID(user_id),
+        )
+        return ActionResult(True, f"Purchase order {obj.po_number} approved.", str(obj.id))
+
+    if action == "acc-clear-nodues":
+        cid = _split_opt(payload.get("clearance_id"))
+        clr = GraduationClearance.objects.filter(institution_id=inst_id, id=cid).first()
+        if not clr:
+            return ActionResult(False, "Clearance record not found.")
+        clr.finance_cleared = True
+        sync_graduation_clearance(inst_id, clr)
+        return ActionResult(True, "Finance no-dues clearance granted.", str(clr.id))
+
     return ActionResult(False, f"Unsupported accountant action: {action}")
 
 
@@ -1054,6 +1328,67 @@ def principal_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
             ],
         }
 
+    if sec == "admissions-placements":
+        seats = list(SeatMatrix.objects.filter(institution_id=inst_id))
+        total_seats = sum(s.total_seats for s in seats)
+        filled_seats = sum(s.filled_seats for s in seats)
+        apps_cnt = AdmissionApplication.objects.filter(institution_id=inst_id).count()
+        drives = list(
+            PlacementDrive.objects.select_related("employer").filter(institution_id=inst_id)
+        )
+        offers = list(
+            PlacementOffer.objects.select_related("application__drive__employer").filter(
+                institution_id=inst_id
+            )
+        )
+        certs_cnt = DegreeCertificate.objects.filter(institution_id=inst_id).count()
+        return {
+            "page_title": "Admissions, Placements & Outcomes",
+            "subtitle": "Executive oversight of student intake, campus offers, and graduation.",
+            "kpis": [
+                {
+                    "label": "Seat Intake Fill",
+                    "value": f"{filled_seats}/{total_seats}",
+                    "sub": f"{apps_cnt} applications",
+                },
+                {
+                    "label": "Placement Drives",
+                    "value": str(len(drives)),
+                    "sub": f"{sum(1 for d in drives if d.is_open)} open",
+                },
+                {
+                    "label": "Job Offers",
+                    "value": str(len(offers)),
+                    "sub": f"{sum(1 for o in offers if o.accepted)} accepted",
+                },
+                {
+                    "label": "Degrees Awarded",
+                    "value": str(certs_cnt),
+                    "sub": "Verified certificates",
+                },
+            ],
+            "sections": [
+                table_spec(
+                    "Seat Matrix Utilization",
+                    ["Category", "Filled", "Total Seats"],
+                    [[s.category, str(s.filled_seats), str(s.total_seats)] for s in seats],
+                ),
+                table_spec(
+                    "Recent Placement Offers",
+                    ["Employer", "Role", "CTC (LPA)", "Status"],
+                    [
+                        [
+                            o.application.drive.employer.name,
+                            o.role_title,
+                            str(o.ctc_lpa),
+                            "Accepted" if o.accepted else "Offered",
+                        ]
+                        for o in offers[:15]
+                    ],
+                ),
+            ],
+        }
+
     if sec == "circulars":
         circs = list(
             Circular.objects.filter(institution_id=inst_id).order_by(
@@ -1198,6 +1533,10 @@ def principal_action(
         apv.status = _split_opt(payload.get("decision")) or "APPROVED"
         apv.decided_at = datetime.now(UTC)
         apv.save(update_fields=["status", "decided_at", "updated_at"])
+        if apv.entity_type == "LeaveRequest" and apv.entity_id:
+            LeaveRequest.objects.filter(institution_id=inst_id, id=apv.entity_id).update(
+                status=apv.status, decided_by_id=UUID(user_id), decided_at=apv.decided_at
+            )
         return ActionResult(True, f"Request marked {apv.status}.", str(apv.id))
 
     if action == "prin-circular":
@@ -1956,10 +2295,7 @@ def library_action(
         if not clr:
             return ActionResult(False, "Clearance record not found.")
         clr.library_cleared = True
-        clr.all_cleared = (
-            clr.library_cleared and clr.hostel_cleared and clr.finance_cleared and clr.lab_cleared
-        )
-        clr.save(update_fields=["library_cleared", "all_cleared", "updated_at"])
+        sync_graduation_clearance(inst_id, clr)
         return ActionResult(True, "Library no-dues clearance granted.", str(clr.id))
 
     return ActionResult(False, f"Unsupported library action: {action}")
@@ -2128,7 +2464,33 @@ def non_teaching_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any
                         },
                     ],
                     "Allocate Room",
-                )
+                ),
+                form_spec(
+                    "Approve Hostel No-Dues Clearance",
+                    "nts-hostel-nodues",
+                    url,
+                    [
+                        {
+                            "name": "clearance_id",
+                            "label": "Pending Hostel Clearance",
+                            "type": "select",
+                            "required": True,
+                            "options": [
+                                f"{c.id}|"
+                                + (
+                                    slookup[str(c.student_user_id)].full_name
+                                    if str(c.student_user_id) in slookup
+                                    else str(c.student_user_id)[:8]
+                                )
+                                for c in GraduationClearance.objects.filter(
+                                    institution_id=inst_id, hostel_cleared=False
+                                )[:40]
+                            ]
+                            or ["NONE|All students cleared"],
+                        }
+                    ],
+                    "Grant Hostel Clearance",
+                ),
             ],
         }
 
@@ -2332,6 +2694,176 @@ def non_teaching_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any
             ],
         }
 
+    if sec == "bookings":
+        bks = list(
+            FacilityBooking.objects.select_related("facility")
+            .filter(institution_id=inst_id)
+            .order_by("-start_at")[:40]
+        )
+        assets = list(Asset.objects.filter(institution_id=inst_id).order_by("asset_tag")[:40])
+        invs = list(InventoryItem.objects.filter(institution_id=inst_id).order_by("sku")[:40])
+        fac_opts = [
+            f"{f.id}|{f.code} — {f.name}" for f in Facility.objects.filter(institution_id=inst_id)
+        ]
+        return {
+            "page_title": "Facility Bookings, Assets & Inventory",
+            "subtitle": "Room reservations, institutional asset register, and lab inventory.",
+            "sections": [
+                table_spec(
+                    "Facility Bookings",
+                    ["Facility", "Booked By", "Purpose", "Start", "Status"],
+                    [
+                        [
+                            b.facility.code if b.facility else "-",
+                            names.get(str(b.booked_by_user_id), "-"),
+                            b.purpose,
+                            fmt_date(b.start_at),
+                            b.status,
+                        ]
+                        for b in bks
+                    ],
+                ),
+                table_spec(
+                    "Campus Assets",
+                    ["Tag", "Asset", "Category", "Cost", "Status"],
+                    [
+                        [a.asset_tag, a.name, a.category, fmt_money(a.purchase_cost), a.status]
+                        for a in assets
+                    ],
+                ),
+                table_spec(
+                    "Consumable Inventory",
+                    ["SKU", "Item", "Lab", "Qty On Hand", "Reorder Level"],
+                    [
+                        [i.sku, i.name, i.lab_name, str(i.quantity_on_hand), str(i.reorder_level)]
+                        for i in invs
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Book Campus Facility",
+                    "nts-booking",
+                    url,
+                    [
+                        {
+                            "name": "facility_id",
+                            "label": "Facility",
+                            "type": "select",
+                            "required": True,
+                            "options": fac_opts or ["NONE|No facilities"],
+                        },
+                        {"name": "purpose", "label": "Purpose", "type": "text", "required": True},
+                        {"name": "date", "label": "Booking Date", "type": "date", "required": True},
+                    ],
+                    "Confirm Booking",
+                )
+            ],
+        }
+
+    if sec == "visitors":
+        vlogs = list(
+            VisitorLog.objects.filter(institution_id=inst_id).order_by("-checked_in_at")[:50]
+        )
+        active_opts = [
+            f"{v.id}|{v.visitor_name} ({v.host_name})" for v in vlogs if v.checked_out_at is None
+        ]
+        return {
+            "page_title": "Gate & Visitor Log",
+            "subtitle": "Campus security check-in and check-out registry.",
+            "sections": [
+                table_spec(
+                    "Visitor Registry",
+                    ["Visitor", "Phone", "Host", "Purpose", "Checked In", "Checked Out"],
+                    [
+                        [
+                            v.visitor_name,
+                            v.phone or "-",
+                            v.host_name,
+                            v.purpose,
+                            fmt_date(v.checked_in_at),
+                            fmt_date(v.checked_out_at),
+                        ]
+                        for v in vlogs
+                    ],
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Check In Visitor",
+                    "nts-visitor",
+                    url,
+                    [
+                        {
+                            "name": "visitor_name",
+                            "label": "Visitor Name",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {"name": "phone", "label": "Phone", "type": "text", "required": False},
+                        {
+                            "name": "host_name",
+                            "label": "Meeting Host",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {"name": "purpose", "label": "Purpose", "type": "text", "required": True},
+                    ],
+                    "Check In",
+                ),
+                form_spec(
+                    "Check Out Visitor",
+                    "nts-visitor-out",
+                    url,
+                    [
+                        {
+                            "name": "visitor_id",
+                            "label": "Active Visitor",
+                            "type": "select",
+                            "required": True,
+                            "options": active_opts or ["NONE|No active visitors"],
+                        }
+                    ],
+                    "Check Out",
+                ),
+            ],
+        }
+
+    if sec == "payslips":
+        emp = Employee.objects.filter(institution_id=inst_id, user_id=uid).first()
+        slips = (
+            list(
+                Payslip.objects.select_related("payroll_run")
+                .filter(institution_id=inst_id, employee=emp)
+                .order_by("-payroll_run__year", "-payroll_run__month")[:24]
+            )
+            if emp
+            else []
+        )
+        return {
+            "page_title": "My Payslips",
+            "subtitle": f"Monthly salary statements for {emp.full_name} ({emp.employee_code})"
+            if emp
+            else "No linked employee payroll record found.",
+            "sections": [
+                table_spec(
+                    "Salary Statements",
+                    ["Period", "Basic", "Allowances", "Deductions", "Net Pay", "Days"],
+                    [
+                        [
+                            f"{s.payroll_run.year}-{s.payroll_run.month:02d}",
+                            fmt_money(s.basic_pay),
+                            fmt_money(s.allowances),
+                            fmt_money(s.deductions),
+                            fmt_money(s.net_pay),
+                            str(s.payable_days),
+                        ]
+                        for s in slips
+                    ],
+                )
+            ],
+        }
+
     # overview
     return {
         "page_title": "Non-Teaching Staff Dashboard",
@@ -2474,7 +3006,68 @@ def non_teaching_action(
             reason=reason,
             status="PENDING",
         )
+        create_workflow_request(
+            inst_id=inst_id,
+            requested_by_id=UUID(user_id),
+            code="LEAVE-APR",
+            name="Staff & Faculty Leave Approval",
+            entity_type="LeaveRequest",
+            entity_id=obj.id,
+            title=f"Leave Request: {emp.full_name} ({days} days)",
+            payload={"start_date": sd.isoformat(), "end_date": ed.isoformat(), "reason": reason},
+        )
         return ActionResult(True, f"Leave request submitted ({days} days).", str(obj.id))
+
+    if action == "nts-hostel-nodues":
+        cid = _split_opt(payload.get("clearance_id"))
+        clr = GraduationClearance.objects.filter(institution_id=inst_id, id=cid).first()
+        if not clr:
+            return ActionResult(False, "Clearance record not found.")
+        clr.hostel_cleared = True
+        sync_graduation_clearance(inst_id, clr)
+        return ActionResult(True, "Hostel no-dues clearance granted.", str(clr.id))
+
+    if action == "nts-booking":
+        fid = _split_opt(payload.get("facility_id"))
+        purpose = str(payload.get("purpose") or "").strip()
+        bdate = _safe_date(payload.get("date"), date.today())
+        if fid in ("", "NONE") or not purpose:
+            return ActionResult(False, "Facility and purpose are required.")
+        start_dt = datetime.combine(bdate, datetime.min.time(), tzinfo=UTC).replace(hour=10)
+        obj = FacilityBooking.objects.create(
+            institution_id=inst_id,
+            facility_id=fid,
+            booked_by_user_id=UUID(user_id),
+            purpose=purpose,
+            start_at=start_dt,
+            end_at=start_dt + timedelta(hours=2),
+            status="CONFIRMED",
+        )
+        return ActionResult(True, f"Booked facility for '{purpose}'.", str(obj.id))
+
+    if action == "nts-visitor":
+        vname = str(payload.get("visitor_name") or "").strip()
+        host = str(payload.get("host_name") or "").strip()
+        purpose = str(payload.get("purpose") or "").strip()
+        if not vname or not host or not purpose:
+            return ActionResult(False, "Visitor name, host, and purpose are required.")
+        obj = VisitorLog.objects.create(
+            institution_id=inst_id,
+            visitor_name=vname,
+            phone=str(payload.get("phone") or "").strip(),
+            host_name=host,
+            purpose=purpose,
+        )
+        return ActionResult(True, f"Checked in visitor {vname}.", str(obj.id))
+
+    if action == "nts-visitor-out":
+        vid = _split_opt(payload.get("visitor_id"))
+        vlog = VisitorLog.objects.filter(institution_id=inst_id, id=vid).first()
+        if not vlog:
+            return ActionResult(False, "Active visitor log not found.")
+        vlog.checked_out_at = datetime.now(UTC)
+        vlog.save(update_fields=["checked_out_at", "updated_at"])
+        return ActionResult(True, f"Checked out visitor {vlog.visitor_name}.", str(vlog.id))
 
     return ActionResult(False, f"Unsupported staff action: {action}")
 
@@ -3029,6 +3622,162 @@ def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]
                             a.status,
                         ]
                         for a in apvs
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "hr-ops":
+        jobs = list(JobPosting.objects.select_related("department").filter(institution_id=inst_id))
+        japps = list(
+            JobApplication.objects.select_related("posting").filter(institution_id=inst_id)[:30]
+        )
+        satt = list(
+            StaffAttendance.objects.select_related("employee")
+            .filter(institution_id=inst_id)
+            .order_by("-attendance_date")[:30]
+        )
+        revs = list(
+            PerformanceReview.objects.select_related("employee")
+            .filter(institution_id=inst_id)
+            .order_by("-reviewed_at")[:25]
+        )
+        exits = list(
+            ExitRequest.objects.select_related("employee")
+            .filter(institution_id=inst_id)
+            .order_by("-resignation_date")[:25]
+        )
+        return {
+            "page_title": "HR Operations, Hiring & Exits",
+            "subtitle": "Read-only monitoring of job postings, staff attendance, and exits.",
+            "sections": [
+                table_spec(
+                    "Open Job Postings",
+                    ["Code", "Title", "Department", "Type", "Vacancies", "Status"],
+                    [
+                        [
+                            j.code,
+                            j.title,
+                            j.department.code if j.department else "-",
+                            j.employment_type,
+                            str(j.vacancies),
+                            j.status,
+                        ]
+                        for j in jobs
+                    ],
+                ),
+                table_spec(
+                    "Candidate Applications",
+                    ["Candidate", "Posting", "Email", "Status"],
+                    [
+                        [a.candidate_name, a.posting.title, a.candidate_email, a.status]
+                        for a in japps
+                    ],
+                ),
+                table_spec(
+                    "Recent Staff Attendance",
+                    ["Date", "Employee", "Status"],
+                    [[fmt_date(s.attendance_date), s.employee.full_name, s.status] for s in satt],
+                ),
+                table_spec(
+                    "Performance Reviews & Exit Clearance",
+                    ["Employee", "Record Type", "Detail", "Status"],
+                    [
+                        *[
+                            [r.employee.full_name, "Appraisal", r.review_period, str(r.rating)]
+                            for r in revs
+                        ],
+                        *[
+                            [
+                                ex.employee.full_name,
+                                "Exit",
+                                fmt_date(ex.last_working_date),
+                                ex.status,
+                            ]
+                            for ex in exits
+                        ],
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "governance":
+        backups = list(
+            BackupJob.objects.filter(institution_id=inst_id).order_by("-created_at")[:30]
+        )
+        keys = list(ApiKey.objects.filter(institution_id=inst_id).order_by("-created_at")[:30])
+        return {
+            "page_title": "Backups & API Keys",
+            "subtitle": "Read-only snapshot of tenant export jobs and active integration keys.",
+            "sections": [
+                table_spec(
+                    "Backup & Export Jobs",
+                    ["Type", "Status", "Started", "Completed", "Size (Bytes)"],
+                    [
+                        [
+                            b.backup_type,
+                            b.status,
+                            fmt_date(b.started_at or b.created_at),
+                            fmt_date(b.completed_at),
+                            str(b.size_bytes or "-"),
+                        ]
+                        for b in backups
+                    ],
+                ),
+                table_spec(
+                    "API Keys",
+                    ["Prefix", "Name", "Active", "Last Used", "Expires"],
+                    [
+                        [
+                            k.prefix,
+                            k.name,
+                            "Active" if k.is_active else "Revoked",
+                            fmt_date(k.last_used_at),
+                            fmt_date(k.expires_at),
+                        ]
+                        for k in keys
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "privacy":
+        consents = list(
+            DpdpConsent.objects.filter(institution_id=inst_id).order_by("-granted_at")[:30]
+        )
+        reqs = list(
+            DpdpDataRequest.objects.filter(institution_id=inst_id).order_by("-created_at")[:30]
+        )
+        return {
+            "page_title": "DPDP Privacy Compliance",
+            "subtitle": "Read-only audit of subject consent records and data privacy requests.",
+            "sections": [
+                table_spec(
+                    "DPDP Data Requests",
+                    ["Type", "Subject Email", "Status", "Requested", "Completed"],
+                    [
+                        [
+                            r.request_type,
+                            r.subject_email,
+                            r.status,
+                            fmt_date(r.created_at),
+                            fmt_date(r.completed_at),
+                        ]
+                        for r in reqs
+                    ],
+                ),
+                table_spec(
+                    "Consent Ledger",
+                    ["Subject Email", "Purpose", "Version", "Granted", "Granted On"],
+                    [
+                        [
+                            c.subject_email,
+                            c.purpose,
+                            c.version,
+                            "Yes" if c.granted else "Withdrawn",
+                            fmt_date(c.granted_at),
+                        ]
+                        for c in consents
                     ],
                 ),
             ],

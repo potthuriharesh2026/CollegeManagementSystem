@@ -109,6 +109,12 @@ class OrmPortalProvider:
             apv.status = str(payload.get("decision") or "APPROVED").upper()
             apv.decided_at = datetime.now(UTC)
             apv.save(update_fields=["status", "decided_at", "updated_at"])
+            if apv.entity_type == "LeaveRequest" and apv.entity_id:
+                from apps.hr.models import LeaveRequest
+
+                LeaveRequest.objects.filter(institution_id=inst_id, id=apv.entity_id).update(
+                    status=apv.status, decided_by_id=UUID(user_id), decided_at=apv.decided_at
+                )
             return ActionResult(True, f"Workflow request marked {apv.status}.", str(apv.id))
 
         if role == "library":
