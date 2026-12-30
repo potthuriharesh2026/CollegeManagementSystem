@@ -1,6 +1,17 @@
 {% extends "components/dashboard_shell.html" %}
 
 {% block content %}
+{% if role == 'super_admin' %}
+<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding:12px 16px;">
+  <div>
+    <strong>Read-Only Monitoring Mode</strong>
+    <span class="text-muted" style="margin-left:8px;">
+      Super Admin has institution-wide visibility only. Editing, account creation, and approvals are disabled.
+    </span>
+  </div>
+  <span class="cms-pill cms-pill-info">Monitoring Only</span>
+</div>
+{% endif %}
 <div class="{% if active_section == 'overview' %}cms-welcome-card{% else %}cms-page-head{% endif %}">
   <div>
     <h1 class="page-title">{{ page_title }}</h1>

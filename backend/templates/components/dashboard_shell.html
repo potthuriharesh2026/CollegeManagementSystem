@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ page_title|default:"Dashboard" }} — College Management System{% endblock %}
+{% block title %}{{ page_title|default:"Dashboard" }} — {% if role_label %}{{ role_label }} Portal{% else %}College Management System{% endif %}{% endblock %}
 
 {% block body %}
 <div class="cms-layout" x-data="{ sidebarOpen: false, profileOpen: false }">
