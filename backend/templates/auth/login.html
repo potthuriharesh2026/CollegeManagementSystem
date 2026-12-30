@@ -110,17 +110,16 @@
         >Sign in</button>
       </form>
 
-      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-        <a href="/password-reset" style="color:var(--color-primary);text-decoration:none;font-weight:500;">Forgot password?</a>
-        {% if show_demo_credentials %}
+      {% if show_demo_credentials %}
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;align-items:center;font-size:12px;">
         <button
           type="button"
           @click="showDemos = !showDemos"
           style="background:none;border:none;color:var(--color-accent);font-weight:600;cursor:pointer;font-size:12px;"
           x-text="showDemos ? 'Hide Demo Credentials' : 'Demo Credentials'"
         >Demo Credentials</button>
-        {% endif %}
       </div>
+      {% endif %}
 
       {% if show_demo_credentials %}
       <div x-show="showDemos" style="margin-top:14px;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-subtle);">
