@@ -13,7 +13,12 @@ from django_bolt.shortcuts import render
 from apps.web.auth import require_web_access
 from apps.web.middleware import build_web_middleware
 from apps.web.nav import ROLE_ROUTES, V1_MODULES_BY_SLUG, role_label
-from apps.web.pages.common import apply_security_headers, parse_form_payload, render_dashboard
+from apps.web.pages.common import (
+    apply_security_headers,
+    parse_form_payload,
+    render_dashboard,
+    validate_role_section,
+)
 from apps.web.providers.base import get_provider
 
 other_roles_web_router = Router(middleware=build_web_middleware(), tags=["web-roles"])
@@ -44,16 +49,19 @@ def _register_role_routes(role: str) -> None:
         if err is not None:
             return err
         assert user is not None
+        sec, sec_err = validate_role_section(request, user, section)
+        if sec_err is not None:
+            return sec_err
         data = await sync_to_async(get_provider().get_role_section)(
             tenant_id=user.institution_id,
             user_id=user.id,
             role=_role,
-            section=section,
+            section=sec,
         )
         return render_dashboard(
             request,
             user,
-            active_section=section or "overview",
+            active_section=sec,
             page_title=str(data.get("page_title") or f"{role_label(_role)} Dashboard"),
             data=data,
         )
@@ -68,6 +76,9 @@ def _register_role_routes(role: str) -> None:
         if err is not None:
             return err
         assert user is not None
+        sec, sec_err = validate_role_section(request, user, section)
+        if sec_err is not None:
+            return sec_err
         payload = parse_form_payload(request)
         result = await sync_to_async(get_provider().perform_action)(
             tenant_id=user.institution_id,
@@ -80,12 +91,12 @@ def _register_role_routes(role: str) -> None:
             tenant_id=user.institution_id,
             user_id=user.id,
             role=_role,
-            section=section,
+            section=sec,
         )
         return render_dashboard(
             request,
             user,
-            active_section=section or "overview",
+            active_section=sec,
             page_title=str(data.get("page_title") or f"{role_label(_role)} Dashboard"),
             data=data,
             flash_success=result.message if result.ok else "",
@@ -116,6 +127,7 @@ async def workflows_page(request: Any) -> Any:
     return render_dashboard(
         request,
         user,
+        template_name="dashboard/section.html",
         active_section="workflows",
         page_title=str(data.get("page_title") or "Institutional Workflows"),
         data=data,
@@ -145,6 +157,7 @@ async def workflows_action(request: Any) -> Any:
     return render_dashboard(
         request,
         user,
+        template_name="dashboard/section.html",
         active_section="workflows",
         page_title=str(data.get("page_title") or "Institutional Workflows"),
         data=data,
@@ -166,7 +179,7 @@ async def v1_module_workspace(request: Any, module_slug: str) -> Any:
         return apply_security_headers(
             render(
                 request,
-                "web/errors/404.html",
+                "errors/404.html",
                 {"title": "Module Not Found", "message": "Unknown module workspace."},
                 status=404,
             )
@@ -175,7 +188,7 @@ async def v1_module_workspace(request: Any, module_slug: str) -> Any:
         return apply_security_headers(
             render(
                 request,
-                "web/errors/403.html",
+                "errors/403.html",
                 {
                     "title": "Access Denied",
                     "message": f"Your role ({role_label(user.role)}) cannot access {spec.title}.",
@@ -192,6 +205,7 @@ async def v1_module_workspace(request: Any, module_slug: str) -> Any:
     return render_dashboard(
         request,
         user,
+        template_name="dashboard/section.html",
         active_section="",
         active_module=module_slug,
         page_title=str(data.get("page_title") or spec.title),
@@ -211,7 +225,7 @@ async def v1_module_action(request: Any, module_slug: str) -> Any:
         return apply_security_headers(
             render(
                 request,
-                "web/errors/404.html",
+                "errors/404.html",
                 {"title": "Module Not Found", "message": "Unknown module workspace."},
                 status=404,
             )
@@ -220,7 +234,7 @@ async def v1_module_action(request: Any, module_slug: str) -> Any:
         return apply_security_headers(
             render(
                 request,
-                "web/errors/403.html",
+                "errors/403.html",
                 {
                     "title": "Access Denied",
                     "message": f"Your role ({role_label(user.role)}) cannot modify {spec.title}.",
@@ -245,6 +259,7 @@ async def v1_module_action(request: Any, module_slug: str) -> Any:
     return render_dashboard(
         request,
         user,
+        template_name="dashboard/section.html",
         active_section="",
         active_module=module_slug,
         page_title=str(data.get("page_title") or spec.title),

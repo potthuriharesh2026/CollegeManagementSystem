@@ -1,4 +1,4 @@
-{% extends "web/base.html" %}
+{% extends "base.html" %}
 
 {% block title %}Sign in — College Management System{% endblock %}
 {% block extra_css %}
@@ -6,7 +6,7 @@
 {% endblock %}
 
 {% block body %}
-<div class="auth-shell" x-data="{ showPw: false, showDemos: false, email: '{{ prefill_email|default:'' }}', password: '' }">
+<div class="auth-shell" x-data="{ showPw: false, showDemos: true, email: '{{ prefill_email|default:'' }}', password: '' }">
   <aside class="auth-aside">
     <div class="auth-brand">
       <div class="auth-logo-mark">
@@ -117,14 +117,15 @@
           type="button"
           @click="showDemos = !showDemos"
           style="background:none;border:none;color:var(--color-accent);font-weight:600;cursor:pointer;font-size:12px;"
-        >Demo Accounts</button>
+          x-text="showDemos ? 'Hide Demo Credentials' : 'Demo Credentials'"
+        >Demo Credentials</button>
         {% endif %}
       </div>
 
       {% if show_demo_credentials %}
-      <div x-show="showDemos" x-cloak style="margin-top:14px;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-subtle);">
+      <div x-show="showDemos" style="margin-top:14px;padding:12px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-subtle);">
         <div style="font-size:11px;font-weight:600;color:var(--color-text-secondary);margin-bottom:8px;text-transform:uppercase;">
-          Development Demo Credentials (nodb mode only)
+          Seeded Demo Credentials (click to fill)
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;">
           {% for acc in demo_accounts %}
@@ -135,6 +136,7 @@
           >
             <div style="font-weight:600;color:var(--color-text);">{{ acc.role_label }}</div>
             <div style="color:var(--color-text-secondary);">{{ acc.email }}</div>
+            <div style="color:var(--color-accent);font-family:monospace;">pw: {{ acc.password }}</div>
           </button>
           {% endfor %}
         </div>

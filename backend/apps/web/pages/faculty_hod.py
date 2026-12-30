@@ -11,7 +11,7 @@ from django_bolt.param_functions import Query
 
 from apps.web.auth import require_web_access
 from apps.web.middleware import build_web_middleware
-from apps.web.pages.common import parse_form_payload, render_dashboard
+from apps.web.pages.common import parse_form_payload, render_dashboard, validate_role_section
 from apps.web.providers.base import get_provider
 
 faculty_web_router = Router(middleware=build_web_middleware(), tags=["web-faculty"])
@@ -28,16 +28,19 @@ async def faculty_dashboard(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     data = await sync_to_async(get_provider().get_role_section)(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="faculty",
-        section=section,
+        section=sec,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "Faculty Dashboard"),
         data=data,
     )
@@ -53,6 +56,9 @@ async def faculty_action(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     payload = parse_form_payload(request)
     result = await sync_to_async(get_provider().perform_action)(
         tenant_id=user.institution_id,
@@ -65,12 +71,12 @@ async def faculty_action(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="faculty",
-        section=section,
+        section=sec,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "Faculty Dashboard"),
         data=data,
         flash_success=result.message if result.ok else "",
@@ -89,16 +95,19 @@ async def hod_dashboard(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     data = await sync_to_async(get_provider().get_role_section)(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="hod",
-        section=section,
+        section=sec,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "HOD Dashboard"),
         data=data,
     )
@@ -114,6 +123,9 @@ async def hod_action(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     payload = parse_form_payload(request)
     result = await sync_to_async(get_provider().perform_action)(
         tenant_id=user.institution_id,
@@ -126,12 +138,12 @@ async def hod_action(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="hod",
-        section=section,
+        section=sec,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "HOD Dashboard"),
         data=data,
         flash_success=result.message if result.ok else "",

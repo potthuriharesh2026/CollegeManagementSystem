@@ -9,9 +9,10 @@ if not _base.SECRET_KEY:
 if not _base.CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS = ["http://localhost:3000", "http://localhost:5173"]
 
-# Real database mode: NO demo auth, NO hardcoded fixture data.
+# Real database mode: NO fake nodb auth, NO hardcoded fixture data.
 DEMO_AUTH_ENABLED = False
 USE_FIXTURE_PROVIDERS = False
+SHOW_DEMO_CREDENTIALS = _base._env_bool("SHOW_DEMO_CREDENTIALS", default=True)
 
 # HttpOnly signed-cookie sessions for web pages (keeps /api JWT untouched).
 SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"

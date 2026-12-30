@@ -408,6 +408,34 @@ def get_faculty_section(*, tenant_id: str, section: str) -> dict[str, Any]:
             ],
         }
 
+    if sec == "mentoring":
+        return {
+            "page_title": "Mentoring & Counselling",
+            "subtitle": "Student mentees, advising sessions, and academic action items.",
+            "sections": [
+                {
+                    "title": "Assigned Mentees",
+                    "columns": ["Roll #", "Student", "Semester", "Last Meeting", "Action Items"],
+                    "rows": [
+                        [
+                            "24CSE042",
+                            "Aarav Sharma",
+                            "Sem 5",
+                            "2026-12-20",
+                            "Prepare OS lab mini-project",
+                        ],
+                        [
+                            "24CSE045",
+                            "Meera Nair",
+                            "Sem 5",
+                            "2026-12-22",
+                            "Continue research seminar prep",
+                        ],
+                    ],
+                }
+            ],
+        }
+
     if sec == "research":
         items = get_tenant_bucket(tenant_id, "faculty_research", DEFAULT_FAC_RESEARCH)
         return {
@@ -619,6 +647,59 @@ def get_hod_section(*, tenant_id: str, section: str) -> dict[str, Any]:
                             "Assistant Professor",
                             "12",
                             "On Leave",
+                        ],
+                    ],
+                }
+            ],
+        }
+
+    if sec == "students":
+        return {
+            "page_title": "Department Students",
+            "subtitle": "Student cohorts, current semesters, and advising roster.",
+            "sections": [
+                {
+                    "title": "Department Student Directory",
+                    "columns": ["Roll #", "Name", "Programme", "Semester", "Status"],
+                    "rows": [
+                        ["24CSE042", "Aarav Sharma", "B.Tech CSE", "Sem 5", "Active"],
+                        ["24CSE045", "Meera Nair", "B.Tech CSE", "Sem 5", "Active"],
+                    ],
+                }
+            ],
+        }
+
+    if sec == "timetable":
+        return {
+            "page_title": "Department Timetable",
+            "subtitle": "Weekly classroom schedule across department sections.",
+            "sections": [
+                {
+                    "title": "Weekly Department Schedule",
+                    "columns": ["Day", "Time", "Course", "Room", "Faculty"],
+                    "rows": [
+                        ["MON", "09:00-10:00", "CS301 DBMS", "CS-201", "Dr. Priya Nair"],
+                        ["TUE", "10:00-11:00", "CS302 OS", "CS-202", "Dr. Arjun Menon"],
+                    ],
+                }
+            ],
+        }
+
+    if sec == "mentoring":
+        return {
+            "page_title": "Department Mentoring",
+            "subtitle": "Mentor-mentee logs and student counselling sessions.",
+            "sections": [
+                {
+                    "title": "Recent Mentoring Logs",
+                    "columns": ["Mentor", "Student", "Date", "Summary", "Follow-up"],
+                    "rows": [
+                        [
+                            "Dr. Priya Nair",
+                            "Aarav Sharma",
+                            "2026-12-20",
+                            "Mid-sem review",
+                            "Track DBMS lab scores",
                         ],
                     ],
                 }

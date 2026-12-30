@@ -400,7 +400,7 @@ def require_web_access(
     if allowed_roles is not None and user.role not in allowed_roles:
         return None, render(
             request,
-            "web/errors/403.html",
+            "errors/403.html",
             {
                 "title": "Access Denied",
                 "message": "You do not have permission to access this page.",

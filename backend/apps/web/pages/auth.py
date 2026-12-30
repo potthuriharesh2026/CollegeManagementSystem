@@ -24,6 +24,13 @@ from apps.web.pages.common import apply_security_headers
 auth_web_router = Router(middleware=build_web_middleware(), tags=["web-auth"])
 
 
+def _show_demo_credentials() -> bool:
+    return bool(
+        getattr(settings, "SHOW_DEMO_CREDENTIALS", False)
+        or getattr(settings, "DEMO_AUTH_ENABLED", False)
+    )
+
+
 def _demo_account_view_items() -> list[dict[str, str]]:
     return [
         {
@@ -50,11 +57,11 @@ async def login_page(request: Any) -> Any:
     user = await sync_to_async(get_current_web_user)(request)
     if user is not None:
         return apply_security_headers(Redirect(dashboard_path_for_role(user.role), status_code=302))
-    show_demo = bool(getattr(settings, "DEMO_AUTH_ENABLED", False))
+    show_demo = _show_demo_credentials()
     return apply_security_headers(
         render(
             request,
-            "web/auth/login.html",
+            "auth/login.html",
             {
                 "show_demo_credentials": show_demo,
                 "demo_accounts": _demo_account_view_items() if show_demo else [],
@@ -72,11 +79,11 @@ async def login_submit(
     """Validate credentials via WebAuthBackend and start an HttpOnly signed session."""
     user = await sync_to_async(get_web_auth().sign_in)(request, email.strip(), password)
     if user is None:
-        show_demo = bool(getattr(settings, "DEMO_AUTH_ENABLED", False))
+        show_demo = _show_demo_credentials()
         return apply_security_headers(
             render(
                 request,
-                "web/auth/login.html",
+                "auth/login.html",
                 {
                     "error": "Invalid email or password.",
                     "prefill_email": email.strip(),
@@ -99,7 +106,7 @@ async def logout_submit(request: Any) -> Any:
 @auth_web_router.get("/password-reset", guards=[AllowAny()])
 async def password_reset_page(request: Any) -> Any:
     """Render the password reset request/confirm page."""
-    return apply_security_headers(render(request, "web/auth/password_reset.html", {}))
+    return apply_security_headers(render(request, "auth/password_reset.html", {}))
 
 
 @auth_web_router.post("/password-reset", guards=[AllowAny()])
@@ -117,25 +124,23 @@ async def password_reset_submit(
             return apply_security_headers(
                 render(
                     request,
-                    "web/auth/password_reset.html",
+                    "auth/password_reset.html",
                     {"error": "Please enter a valid email address."},
                     status=400,
                 )
             )
         msg = await sync_to_async(auth.request_password_reset)(email)
-        return apply_security_headers(
-            render(request, "web/auth/password_reset.html", {"message": msg})
-        )
+        return apply_security_headers(render(request, "auth/password_reset.html", {"message": msg}))
     if step == "confirm":
         ok, msg = await sync_to_async(auth.confirm_password_reset)(token, new_password)
         ctx = {"message": msg} if ok else {"error": msg}
         return apply_security_headers(
-            render(request, "web/auth/password_reset.html", ctx, status=200 if ok else 400)
+            render(request, "auth/password_reset.html", ctx, status=200 if ok else 400)
         )
     return apply_security_headers(
         render(
             request,
-            "web/auth/password_reset.html",
+            "auth/password_reset.html",
             {"error": "Invalid password reset action."},
             status=400,
         )

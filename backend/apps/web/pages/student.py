@@ -11,7 +11,7 @@ from django_bolt.param_functions import Query
 
 from apps.web.auth import require_web_access
 from apps.web.middleware import build_web_middleware
-from apps.web.pages.common import parse_form_payload, render_dashboard
+from apps.web.pages.common import parse_form_payload, render_dashboard, validate_role_section
 from apps.web.providers.base import get_provider
 
 student_web_router = Router(middleware=build_web_middleware(), tags=["web-student"])
@@ -28,17 +28,20 @@ async def student_dashboard(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     data = await sync_to_async(get_provider().get_role_section)(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="student",
-        section=section,
+        section=sec,
         subtab=tab,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "Student Dashboard"),
         data=data,
     )
@@ -54,6 +57,9 @@ async def student_action(
     if err is not None:
         return err
     assert user is not None
+    sec, sec_err = validate_role_section(request, user, section)
+    if sec_err is not None:
+        return sec_err
     payload = parse_form_payload(request)
     action = payload.get("action", "")
     result = await sync_to_async(get_provider().perform_action)(
@@ -67,12 +73,12 @@ async def student_action(
         tenant_id=user.institution_id,
         user_id=user.id,
         role="student",
-        section=section,
+        section=sec,
     )
     return render_dashboard(
         request,
         user,
-        active_section=section or "overview",
+        active_section=sec,
         page_title=str(data.get("page_title") or "Student Dashboard"),
         data=data,
         flash_success=result.message if result.ok else "",

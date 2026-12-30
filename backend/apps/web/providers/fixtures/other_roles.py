@@ -1376,6 +1376,566 @@ _TAB_SPECS: dict[tuple[str, str], dict[str, Any]] = {
         "action": "",
         "fields": [],
     },
+    ("academic_admin", "academic-years"): {
+        "title": "Academic Years",
+        "subtitle": "Manage institution academic calendar years.",
+        "bucket": "acad_years",
+        "columns": ["Code", "Name", "Start", "End", "Status"],
+        "keys": ["code", "name", "start", "end", "status"],
+        "defaults": [
+            {
+                "id": "AY1",
+                "code": "AY2026-27",
+                "name": "Academic Year 2026-27",
+                "start": "2026-07-01",
+                "end": "2027-06-30",
+                "status": "Current",
+            }
+        ],
+        "form_title": "Create Academic Year",
+        "action": "acad-year",
+        "fields": [
+            {"name": "code", "label": "Year Code", "type": "text", "required": True},
+            {"name": "name", "label": "Name", "type": "text", "required": True},
+            {"name": "start", "label": "Start Date", "type": "date", "required": True},
+            {"name": "end", "label": "End Date", "type": "date", "required": True},
+        ],
+    },
+    ("academic_admin", "regulations"): {
+        "title": "Academic Regulations",
+        "subtitle": "Attendance minimums, credit caps, and promotion thresholds.",
+        "bucket": "acad_regs",
+        "columns": ["Code", "Name", "Min Att %", "Status"],
+        "keys": ["code", "name", "min_att", "status"],
+        "defaults": [
+            {
+                "id": "REG1",
+                "code": "R26",
+                "name": "Regulation 2026 CBCS",
+                "min_att": "75%",
+                "status": "Active",
+            }
+        ],
+        "form_title": "Create Regulation",
+        "action": "acad-regulation",
+        "fields": [
+            {"name": "code", "label": "Code", "type": "text", "required": True},
+            {"name": "name", "label": "Name", "type": "text", "required": True},
+            {
+                "name": "min_att",
+                "label": "Min Attendance %",
+                "type": "text",
+                "required": True,
+                "default": "75%",
+            },
+        ],
+    },
+    ("academic_admin", "semesters"): {
+        "title": "Semesters",
+        "subtitle": "Term schedules and student course registration windows.",
+        "bucket": "acad_sems",
+        "columns": ["Code", "Name", "Term", "Registration", "State"],
+        "keys": ["code", "name", "term", "reg", "status"],
+        "defaults": [
+            {
+                "id": "S1",
+                "code": "2026-ODD",
+                "name": "Odd Semester 2026",
+                "term": "1",
+                "reg": "Open",
+                "status": "Current",
+            }
+        ],
+        "form_title": "Create Semester",
+        "action": "acad-semester",
+        "fields": [
+            {"name": "code", "label": "Code", "type": "text", "required": True},
+            {"name": "name", "label": "Name", "type": "text", "required": True},
+            {"name": "term", "label": "Term #", "type": "number", "required": True, "default": "2"},
+        ],
+    },
+    ("academic_admin", "curriculum"): {
+        "title": "Curriculum & Regulations",
+        "subtitle": "Semester-wise course mapping across programmes.",
+        "bucket": "acad_curr",
+        "columns": ["Programme", "Semester", "Course", "Type"],
+        "keys": ["prog", "sem", "course", "status"],
+        "defaults": [
+            {
+                "id": "C1",
+                "prog": "BTECH-CSE",
+                "sem": "Sem 5",
+                "course": "CS301 DBMS",
+                "status": "Mandatory",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("academic_admin", "electives"): {
+        "title": "Elective Baskets",
+        "subtitle": "Elective groups and min/max course limits.",
+        "bucket": "acad_elec",
+        "columns": ["Programme", "Semester", "Basket", "Min-Max"],
+        "keys": ["prog", "sem", "name", "limits"],
+        "defaults": [
+            {
+                "id": "E1",
+                "prog": "BTECH-CSE",
+                "sem": "Sem 5",
+                "name": "Open Elective I",
+                "limits": "1 - 2",
+            }
+        ],
+        "form_title": "Create Elective Basket",
+        "action": "acad-elective",
+        "fields": [
+            {"name": "prog", "label": "Programme", "type": "text", "required": True},
+            {"name": "sem", "label": "Semester", "type": "text", "required": True},
+            {"name": "name", "label": "Basket Name", "type": "text", "required": True},
+            {
+                "name": "limits",
+                "label": "Min-Max",
+                "type": "text",
+                "required": True,
+                "default": "1 - 2",
+            },
+        ],
+    },
+    ("academic_admin", "enrollments"): {
+        "title": "Course Enrollments",
+        "subtitle": "Student registrations across course offerings.",
+        "bucket": "acad_enr",
+        "columns": ["Student", "Course", "Section", "Status"],
+        "keys": ["student", "course", "section", "status"],
+        "defaults": [
+            {
+                "id": "EN1",
+                "student": "Aarav Sharma",
+                "course": "CS301",
+                "section": "A",
+                "status": "REGISTERED",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("academic_admin", "student-mapping"): {
+        "title": "Student Programme Mapping",
+        "subtitle": "Map students to programmes and current semesters.",
+        "bucket": "acad_smap",
+        "columns": ["Roll #", "Student", "Programme", "Semester", "Status"],
+        "keys": ["roll", "student", "prog", "sem", "status"],
+        "defaults": [
+            {
+                "id": "SM1",
+                "roll": "24CSE042",
+                "student": "Aarav Sharma",
+                "prog": "BTECH-CSE",
+                "sem": "Sem 5",
+                "status": "ACTIVE",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("academic_admin", "calendar"): {
+        "title": "Academic Calendar",
+        "subtitle": "Holidays, deadlines, and examination milestones.",
+        "bucket": "acad_cal",
+        "columns": ["Event", "Type", "Start Date", "End Date"],
+        "keys": ["title", "etype", "start", "end"],
+        "defaults": [
+            {
+                "id": "CE1",
+                "title": "End Semester Exams",
+                "etype": "EXAM_WINDOW",
+                "start": "2026-12-10",
+                "end": "2026-12-24",
+            }
+        ],
+        "form_title": "Add Calendar Event",
+        "action": "acad-calendar",
+        "fields": [
+            {"name": "title", "label": "Title", "type": "text", "required": True},
+            {"name": "etype", "label": "Type", "type": "text", "required": True},
+            {"name": "start", "label": "Start Date", "type": "date", "required": True},
+            {"name": "end", "label": "End Date", "type": "date", "required": True},
+        ],
+    },
+    ("academic_admin", "progression"): {
+        "title": "Academic Progression",
+        "subtitle": "Semester promotion, probation, and detention records.",
+        "bucket": "acad_prog",
+        "columns": ["Student", "Transition", "CGPA", "Outcome"],
+        "keys": ["student", "trans", "cgpa", "status"],
+        "defaults": [
+            {
+                "id": "PR1",
+                "student": "Aarav Sharma",
+                "trans": "Sem 4 -> 5",
+                "cgpa": "8.64",
+                "status": "PROMOTED",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("academic_admin", "requests"): {
+        "title": "Academic Requests",
+        "subtitle": "Credit waivers and academic petitions.",
+        "bucket": "acad_req",
+        "columns": ["Ref", "Submitted By", "Subject", "Status"],
+        "keys": ["id", "user", "subject", "status"],
+        "defaults": [
+            {
+                "id": "REQ1",
+                "user": "Aarav Sharma",
+                "subject": "Elective Switch Request",
+                "status": "OPEN",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("accountant", "student-fees"): {
+        "title": "Student Fee Accounts & Invoices",
+        "subtitle": "Student invoices and payment statuses.",
+        "bucket": "acc_invoices",
+        "columns": ["Invoice #", "Student", "Amount", "Due Date", "Status"],
+        "keys": ["inv", "student", "amount", "due", "status"],
+        "defaults": [
+            {
+                "id": "INV1",
+                "inv": "INV-00012",
+                "student": "Aarav Sharma",
+                "amount": "45000",
+                "due": "2026-12-31",
+                "status": "ISSUED",
+            }
+        ],
+        "form_title": "Generate Student Invoice",
+        "action": "acc-invoice",
+        "fields": [
+            {"name": "inv", "label": "Invoice #", "type": "text", "required": True},
+            {"name": "student", "label": "Student", "type": "text", "required": True},
+            {"name": "amount", "label": "Amount", "type": "number", "required": True},
+            {"name": "due", "label": "Due Date", "type": "date", "required": True},
+        ],
+    },
+    ("accountant", "concessions"): {
+        "title": "Concessions & Scholarships",
+        "subtitle": "Merit and need-based tuition fee waivers.",
+        "bucket": "acc_concessions",
+        "columns": ["Student", "Reason", "Amount", "Status"],
+        "keys": ["student", "reason", "amount", "status"],
+        "defaults": [
+            {
+                "id": "CON1",
+                "student": "Aarav Sharma",
+                "reason": "Merit Scholarship",
+                "amount": "15000",
+                "status": "Approved",
+            }
+        ],
+        "form_title": "Apply Concession",
+        "action": "acc-concession",
+        "fields": [
+            {"name": "student", "label": "Student", "type": "text", "required": True},
+            {"name": "reason", "label": "Reason", "type": "text", "required": True},
+            {"name": "amount", "label": "Amount", "type": "number", "required": True},
+        ],
+    },
+    ("accountant", "budgets"): {
+        "title": "Department Budgets",
+        "subtitle": "Departmental fiscal allocations and utilization.",
+        "bucket": "acc_budgets",
+        "columns": ["Department", "Fiscal Year", "Allocated", "Utilized"],
+        "keys": ["dept", "fy", "allocated", "utilized"],
+        "defaults": [
+            {
+                "id": "B1",
+                "dept": "CSE",
+                "fy": "2026-27",
+                "allocated": "2500000",
+                "utilized": "1140000",
+            }
+        ],
+        "form_title": "Allocate Budget",
+        "action": "acc-budget",
+        "fields": [
+            {"name": "dept", "label": "Department", "type": "text", "required": True},
+            {
+                "name": "fy",
+                "label": "Fiscal Year",
+                "type": "text",
+                "required": True,
+                "default": "2026-27",
+            },
+            {"name": "allocated", "label": "Allocated", "type": "number", "required": True},
+            {
+                "name": "utilized",
+                "label": "Utilized",
+                "type": "number",
+                "required": True,
+                "default": "0",
+            },
+        ],
+    },
+    ("exam_controller", "eligibility"): {
+        "title": "Eligibility Screening",
+        "subtitle": "Attendance and fee clearance verification.",
+        "bucket": "exm_elig",
+        "columns": ["Roll #", "Student", "Course", "Attendance %", "Status"],
+        "keys": ["roll", "student", "course", "att", "status"],
+        "defaults": [
+            {
+                "id": "EL1",
+                "roll": "24CSE042",
+                "student": "Aarav Sharma",
+                "course": "CS301",
+                "att": "88.5%",
+                "status": "Eligible",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("exam_controller", "marks"): {
+        "title": "Marks Moderation",
+        "subtitle": "Moderation and final lock of exam scores.",
+        "bucket": "exm_marks",
+        "columns": ["Roll #", "Course", "Total Marks", "Grade", "Lock"],
+        "keys": ["roll", "course", "total", "grade", "status"],
+        "defaults": [
+            {
+                "id": "MK1",
+                "roll": "24CSE042",
+                "course": "CS301",
+                "total": "84",
+                "grade": "A",
+                "status": "Moderated",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("exam_controller", "revaluation"): {
+        "title": "Revaluation & Appeals",
+        "subtitle": "Review student script revaluation applications.",
+        "bucket": "exm_reval",
+        "columns": ["Student", "Course", "Reason", "Status"],
+        "keys": ["student", "course", "reason", "status"],
+        "defaults": [
+            {
+                "id": "RV1",
+                "student": "Meera Nair",
+                "course": "CS302",
+                "reason": "Totalling check",
+                "status": "PENDING",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("library", "reservations"): {
+        "title": "Book Reservations",
+        "subtitle": "Queued member holds awaiting pickup.",
+        "bucket": "lib_res",
+        "columns": ["Book", "Member", "Date", "Status"],
+        "keys": ["book", "member", "date", "status"],
+        "defaults": [
+            {
+                "id": "LR1",
+                "book": "Clean Architecture",
+                "member": "Aarav Sharma",
+                "date": "2026-12-28",
+                "status": "HOLD",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("naac", "criteria"): {
+        "title": "Criteria & Metrics",
+        "subtitle": "NAAC Criteria I-VII quantitative KPIs.",
+        "bucket": "naac_criteria",
+        "columns": ["Criterion", "Metric", "Target", "Achieved"],
+        "keys": ["crit", "title", "target", "achieved"],
+        "defaults": [
+            {
+                "id": "NC1",
+                "crit": "C3.1",
+                "title": "Peer-reviewed Publications",
+                "target": "50",
+                "achieved": "42",
+            }
+        ],
+        "form_title": "Add Criterion Metric",
+        "action": "naac-metric",
+        "fields": [
+            {"name": "crit", "label": "Criterion Code", "type": "text", "required": True},
+            {"name": "title", "label": "Metric", "type": "text", "required": True},
+            {"name": "target", "label": "Target", "type": "text", "required": True},
+            {"name": "achieved", "label": "Achieved", "type": "text", "required": True},
+        ],
+    },
+    ("non_teaching_staff", "tasks"): {
+        "title": "Assigned Campus Tasks",
+        "subtitle": "Daily campus operational tasks and checklists.",
+        "bucket": "nts_tasks",
+        "columns": ["Ref", "Facility", "Task", "Priority", "Status"],
+        "keys": ["id", "facility", "task", "priority", "status"],
+        "defaults": [
+            {
+                "id": "NT1",
+                "facility": "Block A",
+                "task": "Morning HVAC check",
+                "priority": "MEDIUM",
+                "status": "OPEN",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("non_teaching_staff", "leaves"): {
+        "title": "My Leave Requests",
+        "subtitle": "Staff leave balance and time-off requests.",
+        "bucket": "nts_leaves",
+        "columns": ["Type", "From", "To", "Reason", "Status"],
+        "keys": ["ltype", "from_date", "to_date", "reason", "status"],
+        "defaults": [
+            {
+                "id": "NL1",
+                "ltype": "Casual",
+                "from_date": "2026-12-20",
+                "to_date": "2026-12-21",
+                "reason": "Family function",
+                "status": "APPROVED",
+            }
+        ],
+        "form_title": "Apply for Leave",
+        "action": "nts-leave",
+        "fields": [
+            {
+                "name": "ltype",
+                "label": "Leave Type",
+                "type": "select",
+                "required": True,
+                "options": ["Casual", "Earned", "Medical"],
+            },
+            {"name": "from_date", "label": "From", "type": "date", "required": True},
+            {"name": "to_date", "label": "To", "type": "date", "required": True},
+            {"name": "reason", "label": "Reason", "type": "textarea", "required": True},
+        ],
+    },
+    ("parent", "ward-profile"): {
+        "title": "Ward Profile",
+        "subtitle": "Registered student and guardian details.",
+        "bucket": "par_ward",
+        "columns": ["Roll #", "Student", "Programme", "Semester", "Status"],
+        "keys": ["roll", "student", "prog", "sem", "status"],
+        "defaults": [
+            {
+                "id": "PW1",
+                "roll": "24CSE042",
+                "student": "Aarav Sharma",
+                "prog": "B.Tech CSE",
+                "sem": "Sem 5",
+                "status": "ACTIVE",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("principal", "departments"): {
+        "title": "Departments Performance",
+        "subtitle": "Department staffing and student enrollment summary.",
+        "bucket": "prin_depts",
+        "columns": ["Code", "Department", "HOD", "Faculty", "Students"],
+        "keys": ["code", "name", "hod", "fac", "stu"],
+        "defaults": [
+            {
+                "id": "PD1",
+                "code": "CSE",
+                "name": "Computer Science & Engineering",
+                "hod": "Dr. Rajesh Verma",
+                "fac": "24",
+                "stu": "480",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("principal", "accreditation"): {
+        "title": "NAAC / NBA Accreditation Readiness",
+        "subtitle": "Monitor institutional accreditation progress.",
+        "bucket": "prin_naac",
+        "columns": ["Code", "Framework", "Title", "Status"],
+        "keys": ["code", "framework", "title", "status"],
+        "defaults": [
+            {
+                "id": "PN1",
+                "code": "NAAC-C3",
+                "framework": "NAAC",
+                "title": "Cycle 3 Self-Study",
+                "status": "IN_PROGRESS",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("super_admin", "workflows"): {
+        "title": "Approval Workflows",
+        "subtitle": "Configured multi-step institutional workflows.",
+        "bucket": "sa_workflows",
+        "columns": ["Code", "Workflow", "Entity Type", "Status"],
+        "keys": ["code", "name", "entity", "status"],
+        "defaults": [
+            {
+                "id": "WF1",
+                "code": "LEAVE-APR",
+                "name": "Faculty Leave Approval",
+                "entity": "LeaveRequest",
+                "status": "Active",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
+    ("super_admin", "audit"): {
+        "title": "Audit Logs",
+        "subtitle": "Immutable compliance and security audit trail.",
+        "bucket": "sa_audit",
+        "columns": ["Timestamp", "Actor", "Action", "Resource"],
+        "keys": ["ts", "actor", "action", "resource"],
+        "defaults": [
+            {
+                "id": "A1",
+                "ts": "2026-12-29 10:15",
+                "actor": "USR-SA-1",
+                "action": "ROLE_CHECK",
+                "resource": "DEPT-CSE",
+            }
+        ],
+        "form_title": "",
+        "action": "",
+        "fields": [],
+    },
 }
 
 

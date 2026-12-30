@@ -1,0 +1,3298 @@
+"""ORM handlers for Accountant, Principal, NAAC, Library, Ops, Parent, Super Admin."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from django.db import transaction
+
+from apps.academic.models import AcademicYear, Course, Programme
+from apps.accreditation.models import (
+    AccreditationCycle,
+    AccreditationMetric,
+    ActionTakenReport,
+    EvidenceItem,
+    IqacAuditReport,
+)
+from apps.admission.models import StudentGuardian, StudentRecord
+from apps.campus_ops.models import (
+    Facility,
+    HostelAllocation,
+    HostelRoom,
+    LibraryBook,
+    LibraryLoan,
+    MaintenanceTicket,
+    TransportPass,
+    TransportRoute,
+)
+from apps.communication.models import Circular
+from apps.examination.models import ExamSession, StudentSemesterResult
+from apps.finance.models import (
+    DepartmentBudget,
+    FeeInvoice,
+    FeeReceipt,
+    FeeStructure,
+    PaymentTransaction,
+    RefundRequest,
+    StudentFeeAccount,
+    Vendor,
+    VendorBill,
+)
+from apps.graduation.models import GraduationClearance
+from apps.hr.models import Employee, LeaveBalance, LeaveRequest, LeaveType, PayrollRun, Payslip
+from apps.student_dev.models import GrievanceTicket
+from apps.system.models import (
+    ApprovalRequest,
+    ApprovalWorkflow,
+    AuditLog,
+    Department,
+    Institution,
+    Role,
+    User,
+    UserRoleAssignment,
+)
+from apps.teaching.models import StudentAttendance
+from apps.web.providers.base import ActionResult
+from apps.web.providers.orm.helpers import (
+    default_programme_and_year,
+    fmt_date,
+    fmt_money,
+    form_spec,
+    student_lookup,
+    table_spec,
+    user_name_map,
+)
+
+
+def _split_opt(raw: Any) -> str:
+    s = str(raw or "").strip()
+    return s.split("|", 1)[0].strip() if "|" in s else s
+
+
+def _safe_date(raw: Any, fallback: date) -> date:
+    s = str(raw or "").strip()[:10]
+    if not s:
+        return fallback
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return fallback
+
+
+def _safe_int(raw: Any, fallback: int = 0) -> int:
+    try:
+        return int(float(str(raw or fallback).strip()))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _safe_dec(raw: Any, fallback: str = "0") -> Decimal:
+    try:
+        return Decimal(str(raw or fallback).strip())
+    except Exception:
+        return Decimal(fallback)
+
+
+# ============================================================================
+# ACCOUNTANT PORTAL (9 modules)
+# ============================================================================
+
+
+def accountant_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/accountant?section={sec}"
+    slookup = student_lookup(inst_id)
+    progs = {str(p.id): p for p in Programme.objects.filter(institution_id=inst_id)}
+    years = {str(y.id): y for y in AcademicYear.objects.filter(institution_id=inst_id)}
+    depts = {str(d.id): d for d in Department.objects.filter(institution_id=inst_id)}
+
+    if sec == "fee-structure":
+        structs = list(FeeStructure.objects.filter(institution_id=inst_id).order_by("code"))
+        rows = [
+            [
+                fs.code,
+                fs.name,
+                progs[str(fs.programme_id)].code if str(fs.programme_id) in progs else "-",
+                f"Sem {fs.semester_number}",
+                fmt_money(fs.total_amount),
+                fmt_date(fs.due_date),
+                "Active" if fs.is_active else "Inactive",
+            ]
+            for fs in structs
+        ]
+        prog_opts = [f"{pid}|{p.code} — {p.name}" for pid, p in progs.items()]
+        yr_opts = [f"{yid}|{y.code}" for yid, y in years.items()]
+        return {
+            "page_title": "Fee Structures",
+            "subtitle": "Programme-wise semester fee schedules and line items.",
+            "sections": [
+                table_spec(
+                    "Fee Structures",
+                    ["Code", "Name", "Programme", "Semester", "Amount", "Due Date", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Create Fee Structure",
+                    "acc-fee-struct",
+                    url,
+                    [
+                        {
+                            "name": "code",
+                            "label": "Structure Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "FS-BTECH-S2",
+                        },
+                        {"name": "name", "label": "Name", "type": "text", "required": True},
+                        {
+                            "name": "programme_id",
+                            "label": "Programme",
+                            "type": "select",
+                            "required": True,
+                            "options": prog_opts or ["NONE|No programme"],
+                        },
+                        {
+                            "name": "academic_year_id",
+                            "label": "Academic Year",
+                            "type": "select",
+                            "required": True,
+                            "options": yr_opts or ["NONE|No year"],
+                        },
+                        {
+                            "name": "semester_number",
+                            "label": "Semester #",
+                            "type": "number",
+                            "required": True,
+                            "default": "1",
+                        },
+                        {
+                            "name": "total_amount",
+                            "label": "Total Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                            "default": "45000",
+                        },
+                    ],
+                    "Create Fee Structure",
+                )
+            ],
+        }
+
+    if sec == "student-fees":
+        invs = list(
+            FeeInvoice.objects.select_related("fee_structure")
+            .filter(institution_id=inst_id)
+            .order_by("-due_date")[:60]
+        )
+        rows = [
+            [
+                inv.invoice_number,
+                slookup[str(inv.student_user_id)].roll_number
+                if str(inv.student_user_id) in slookup
+                else "-",
+                slookup[str(inv.student_user_id)].full_name
+                if str(inv.student_user_id) in slookup
+                else "-",
+                inv.fee_structure.name if inv.fee_structure else "-",
+                fmt_money(inv.total_amount),
+                fmt_money(inv.paid_amount),
+                fmt_date(inv.due_date),
+                inv.status,
+            ]
+            for inv in invs
+        ]
+        fs_opts = [
+            f"{fs.id}|{fs.code} — {fmt_money(fs.total_amount)}"
+            for fs in FeeStructure.objects.filter(institution_id=inst_id, is_active=True)
+        ]
+        stud_opts = [
+            f"{s.user_id}|{s.roll_number or s.admission_number} — {s.full_name}"
+            for s in StudentRecord.objects.filter(institution_id=inst_id, user__isnull=False)[:50]
+        ]
+        return {
+            "page_title": "Student Fee Accounts & Invoices",
+            "subtitle": "Outstanding dues, paid invoices, and direct invoice generation.",
+            "sections": [
+                table_spec(
+                    "Student Fee Invoices",
+                    [
+                        "Invoice #",
+                        "Roll #",
+                        "Student",
+                        "Structure",
+                        "Total",
+                        "Paid",
+                        "Due Date",
+                        "Status",
+                    ],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Generate Student Invoice",
+                    "acc-invoice",
+                    url,
+                    [
+                        {
+                            "name": "student_user_id",
+                            "label": "Student",
+                            "type": "select",
+                            "required": True,
+                            "options": stud_opts or ["NONE|No students"],
+                        },
+                        {
+                            "name": "fee_structure_id",
+                            "label": "Fee Structure",
+                            "type": "select",
+                            "required": True,
+                            "options": fs_opts or ["NONE|No structures"],
+                        },
+                        {"name": "due_date", "label": "Due Date", "type": "date", "required": True},
+                    ],
+                    "Issue Invoice",
+                )
+            ],
+        }
+
+    if sec == "payments":
+        txns = list(
+            PaymentTransaction.objects.select_related("invoice")
+            .filter(institution_id=inst_id)
+            .order_by("-paid_at", "-created_at")[:60]
+        )
+        rows = [
+            [
+                t.gateway_payment_id or t.gateway_order_id,
+                t.invoice.invoice_number if t.invoice else "-",
+                t.gateway,
+                fmt_money(t.amount),
+                fmt_date(t.paid_at or t.created_at),
+                t.status,
+            ]
+            for t in txns
+        ]
+        inv_opts = [
+            f"{i.id}|{i.invoice_number} (Due: {fmt_money(i.total_amount - i.paid_amount)})"
+            for i in FeeInvoice.objects.filter(institution_id=inst_id).exclude(status="PAID")[:50]
+        ]
+        return {
+            "page_title": "Payment Collection & Receipts",
+            "subtitle": "Gateway settlements, offline counter collections, and official receipts.",
+            "sections": [
+                table_spec(
+                    "Payment Ledger",
+                    ["Transaction Ref", "Invoice #", "Gateway / Mode", "Amount", "Date", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Record Counter Payment",
+                    "acc-payment",
+                    url,
+                    [
+                        {
+                            "name": "invoice_id",
+                            "label": "Pending Invoice",
+                            "type": "select",
+                            "required": True,
+                            "options": inv_opts or ["NONE|All invoices paid"],
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Amount Received (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                        {
+                            "name": "gateway",
+                            "label": "Payment Mode",
+                            "type": "select",
+                            "required": True,
+                            "options": ["UPI", "BANK_TRANSFER", "CARD", "CASH"],
+                        },
+                    ],
+                    "Record Payment & Receipt",
+                )
+            ],
+        }
+
+    if sec == "reversals":
+        refs = list(
+            RefundRequest.objects.select_related("invoice", "payment").filter(
+                institution_id=inst_id
+            )
+        )
+        rows = [
+            [
+                r.invoice.invoice_number if r.invoice else "-",
+                fmt_money(r.amount),
+                r.reason,
+                fmt_date(r.created_at),
+                r.status,
+            ]
+            for r in refs
+        ]
+        ref_opts = [
+            (
+                f"{r.id}|{r.invoice.invoice_number if r.invoice else str(r.id)[:8]} "
+                f"({fmt_money(r.amount)})"
+            )
+            for r in refs
+            if r.status == "PENDING"
+        ]
+        return {
+            "page_title": "Refunds & Reversals",
+            "subtitle": "Process fee refund requests and payment reversals.",
+            "sections": [
+                table_spec(
+                    "Refund Queue",
+                    ["Invoice #", "Refund Amount", "Reason", "Requested On", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Process Refund Request",
+                    "acc-refund",
+                    url,
+                    [
+                        {
+                            "name": "refund_id",
+                            "label": "Pending Refund",
+                            "type": "select",
+                            "required": True,
+                            "options": ref_opts or ["NONE|No pending refunds"],
+                        },
+                        {
+                            "name": "decision",
+                            "label": "Decision",
+                            "type": "select",
+                            "required": True,
+                            "options": ["PROCESSED|Approve & Process", "REJECTED|Reject"],
+                        },
+                    ],
+                    "Update Refund",
+                )
+            ],
+        }
+
+    if sec == "concessions":
+        accts = list(StudentFeeAccount.objects.filter(institution_id=inst_id)[:50])
+        rows = [
+            [
+                a.account_ref,
+                slookup[str(a.student_user_id)].full_name
+                if str(a.student_user_id) in slookup
+                else "-",
+                fmt_money(a.total_billed),
+                fmt_money(a.total_paid),
+                fmt_money(a.total_refunded),
+                fmt_money(a.balance_due),
+            ]
+            for a in accts
+        ]
+        stud_opts = [
+            f"{a.student_user_id}|"
+            + (
+                slookup[str(a.student_user_id)].full_name
+                if str(a.student_user_id) in slookup
+                else a.account_ref
+            )
+            + f" ({fmt_money(a.balance_due)})"
+            for a in accts
+        ]
+        return {
+            "page_title": "Concessions & Scholarships",
+            "subtitle": "Apply fee waivers and merit concessions directly to student fee accounts.",
+            "sections": [
+                table_spec(
+                    "Student Fee Accounts",
+                    [
+                        "Account Ref",
+                        "Student",
+                        "Total Billed",
+                        "Paid",
+                        "Waived / Refunded",
+                        "Balance Due",
+                    ],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Apply Fee Concession / Waiver",
+                    "acc-concession",
+                    url,
+                    [
+                        {
+                            "name": "student_user_id",
+                            "label": "Student Account",
+                            "type": "select",
+                            "required": True,
+                            "options": stud_opts or ["NONE|No fee accounts"],
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Concession Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                        {
+                            "name": "reason",
+                            "label": "Scholarship / Waiver Reason",
+                            "type": "text",
+                            "required": True,
+                        },
+                    ],
+                    "Apply Concession",
+                )
+            ],
+        }
+
+    if sec == "expenses":
+        bills = list(
+            VendorBill.objects.select_related("vendor")
+            .filter(institution_id=inst_id)
+            .order_by("-bill_date")[:50]
+        )
+        rows = [
+            [
+                b.bill_number,
+                b.vendor.name if b.vendor else "-",
+                fmt_date(b.bill_date),
+                fmt_date(b.due_date),
+                fmt_money(b.amount),
+                b.status,
+            ]
+            for b in bills
+        ]
+        v_opts = [
+            f"{v.id}|{v.code} — {v.name}"
+            for v in Vendor.objects.filter(institution_id=inst_id, is_active=True)
+        ]
+        return {
+            "page_title": "Vendor Expenses & Bills",
+            "subtitle": "Track vendor invoices, operational expenses, and bill disbursements.",
+            "sections": [
+                table_spec(
+                    "Vendor Bills",
+                    ["Bill #", "Vendor", "Bill Date", "Due Date", "Amount", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Record Vendor Bill",
+                    "acc-expense",
+                    url,
+                    [
+                        {
+                            "name": "vendor_id",
+                            "label": "Vendor",
+                            "type": "select",
+                            "required": True,
+                            "options": v_opts or ["NONE|No active vendors"],
+                        },
+                        {
+                            "name": "bill_number",
+                            "label": "Bill Number",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                        {
+                            "name": "description",
+                            "label": "Description",
+                            "type": "text",
+                            "required": True,
+                        },
+                    ],
+                    "Post Vendor Bill",
+                )
+            ],
+        }
+
+    if sec == "budgets":
+        budgets = list(DepartmentBudget.objects.filter(institution_id=inst_id))
+        rows = [
+            [
+                depts[str(b.department_id)].name
+                if str(b.department_id) in depts
+                else str(b.department_id)[:8],
+                b.fiscal_year,
+                fmt_money(b.allocated_amount),
+                fmt_money(b.utilized_amount),
+                fmt_money(b.allocated_amount - b.utilized_amount),
+            ]
+            for b in budgets
+        ]
+        dept_opts = [f"{did}|{d.code} — {d.name}" for did, d in depts.items()]
+        return {
+            "page_title": "Department Budgets",
+            "subtitle": "Annual department budget allocation vs expenditure utilization.",
+            "sections": [
+                table_spec(
+                    "Department Budgets",
+                    ["Department", "Fiscal Year", "Allocated", "Utilized", "Remaining"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Allocate / Update Department Budget",
+                    "acc-budget",
+                    url,
+                    [
+                        {
+                            "name": "department_id",
+                            "label": "Department",
+                            "type": "select",
+                            "required": True,
+                            "options": dept_opts or ["NONE|No departments"],
+                        },
+                        {
+                            "name": "fiscal_year",
+                            "label": "Fiscal Year",
+                            "type": "text",
+                            "required": True,
+                            "default": "2026-27",
+                        },
+                        {
+                            "name": "allocated_amount",
+                            "label": "Allocated Amount (INR)",
+                            "type": "number",
+                            "required": True,
+                        },
+                    ],
+                    "Save Budget",
+                )
+            ],
+        }
+
+    if sec == "payroll":
+        runs = list(PayrollRun.objects.filter(institution_id=inst_id).order_by("-year", "-month"))
+        slips = list(
+            Payslip.objects.select_related("payroll_run", "employee")
+            .filter(institution_id=inst_id)
+            .order_by("-payroll_run__year", "-payroll_run__month")[:40]
+        )
+        run_rows = [
+            [
+                f"{r.year}-{r.month:02d}",
+                r.status,
+                fmt_money(r.total_gross),
+                fmt_money(r.total_deductions),
+                fmt_money(r.total_net),
+                fmt_date(r.processed_at),
+            ]
+            for r in runs
+        ]
+        slip_rows = [
+            [
+                s.employee.full_name,
+                f"{s.payroll_run.year}-{s.payroll_run.month:02d}",
+                fmt_money(s.basic_pay + s.allowances),
+                fmt_money(s.deductions),
+                fmt_money(s.net_pay),
+                str(s.payable_days),
+            ]
+            for s in slips
+        ]
+        return {
+            "page_title": "Payroll Processing",
+            "subtitle": "Monthly payroll cycles, gross salary runs, and staff payslips.",
+            "sections": [
+                table_spec(
+                    "Payroll Runs",
+                    ["Period", "Status", "Gross", "Deductions", "Net Pay", "Processed At"],
+                    run_rows,
+                ),
+                table_spec(
+                    "Employee Payslips",
+                    ["Employee", "Period", "Gross (Basic+Allow)", "Deductions", "Net Pay", "Days"],
+                    slip_rows,
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Run Monthly Payroll",
+                    "acc-payroll",
+                    url,
+                    [
+                        {
+                            "name": "year",
+                            "label": "Year",
+                            "type": "number",
+                            "required": True,
+                            "default": "2026",
+                        },
+                        {
+                            "name": "month",
+                            "label": "Month (1-12)",
+                            "type": "number",
+                            "required": True,
+                            "default": "12",
+                        },
+                    ],
+                    "Process Payroll Run",
+                )
+            ],
+        }
+
+    # overview
+    accts = list(StudentFeeAccount.objects.filter(institution_id=inst_id))
+    billed = sum((a.total_billed for a in accts), Decimal("0"))
+    collected = sum((a.total_paid for a in accts), Decimal("0"))
+    due = sum((a.balance_due for a in accts), Decimal("0"))
+    return {
+        "page_title": "Finance & Accounts Dashboard",
+        "subtitle": "Institutional fee collections, refunds, budgets, and payroll.",
+        "kpis": [
+            {
+                "label": "Total Billed",
+                "value": fmt_money(billed),
+                "sub": f"{len(accts)} student accounts",
+            },
+            {
+                "label": "Total Collected",
+                "value": fmt_money(collected),
+                "sub": "Verified collections",
+            },
+            {"label": "Outstanding Dues", "value": fmt_money(due), "sub": "Pending invoices"},
+            {
+                "label": "Open Refunds",
+                "value": str(
+                    RefundRequest.objects.filter(institution_id=inst_id, status="PENDING").count()
+                ),
+                "sub": "Awaiting action",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Recent Payments",
+                ["Reference", "Invoice", "Mode", "Amount", "Status"],
+                [
+                    [
+                        t.gateway_payment_id or t.gateway_order_id,
+                        t.invoice.invoice_number if t.invoice else "-",
+                        t.gateway,
+                        fmt_money(t.amount),
+                        t.status,
+                    ]
+                    for t in PaymentTransaction.objects.select_related("invoice")
+                    .filter(institution_id=inst_id)
+                    .order_by("-created_at")[:8]
+                ],
+            )
+        ],
+    }
+
+
+def accountant_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "acc-fee-struct":
+        code = str(payload.get("code") or "").strip().upper()
+        name = str(payload.get("name") or "").strip()
+        prog_id = _split_opt(payload.get("programme_id"))
+        yr_id = _split_opt(payload.get("academic_year_id"))
+        amt = _safe_dec(payload.get("total_amount"))
+        if not code or not name or prog_id in ("", "NONE") or yr_id in ("", "NONE") or amt <= 0:
+            return ActionResult(
+                False, "Code, name, programme, year, and positive amount are required."
+            )
+        if FeeStructure.objects.filter(institution_id=inst_id, code=code).exists():
+            return ActionResult(False, f"Fee structure {code} already exists.")
+        obj = FeeStructure.objects.create(
+            institution_id=inst_id,
+            code=code,
+            name=name,
+            programme_id=prog_id,
+            academic_year_id=yr_id,
+            semester_number=max(1, _safe_int(payload.get("semester_number"), 1)),
+            total_amount=amt,
+            due_date=date.today() + timedelta(days=30),
+        )
+        return ActionResult(True, f"Fee structure {code} created.", str(obj.id))
+
+    if action == "acc-invoice":
+        stu_uid = _split_opt(payload.get("student_user_id"))
+        fs_id = _split_opt(payload.get("fee_structure_id"))
+        due = _safe_date(payload.get("due_date"), date.today() + timedelta(days=15))
+        fs = FeeStructure.objects.filter(institution_id=inst_id, id=fs_id).first()
+        if not fs or stu_uid in ("", "NONE"):
+            return ActionResult(False, "Valid student and fee structure are required.")
+        with transaction.atomic():
+            acct, _ = StudentFeeAccount.objects.get_or_create(
+                institution_id=inst_id,
+                student_user_id=stu_uid,
+                defaults={"account_ref": f"FA-{stu_uid[:8].upper()}"},
+            )
+            num = f"INV-{FeeInvoice.objects.filter(institution_id=inst_id).count() + 1:05d}"
+            inv = FeeInvoice.objects.create(
+                institution_id=inst_id,
+                invoice_number=num,
+                fee_account=acct,
+                fee_structure=fs,
+                student_user_id=stu_uid,
+                total_amount=fs.total_amount,
+                due_date=due,
+                status="ISSUED",
+            )
+            acct.total_billed += fs.total_amount
+            acct.balance_due += fs.total_amount
+            acct.save(update_fields=["total_billed", "balance_due", "updated_at"])
+        return ActionResult(True, f"Invoice {inv.invoice_number} issued.", str(inv.id))
+
+    if action == "acc-payment":
+        inv_id = _split_opt(payload.get("invoice_id"))
+        amt = _safe_dec(payload.get("amount"))
+        inv = (
+            FeeInvoice.objects.select_related("fee_account")
+            .filter(institution_id=inst_id, id=inv_id)
+            .first()
+        )
+        if not inv or amt <= 0:
+            return ActionResult(False, "Valid invoice and positive payment amount are required.")
+        with transaction.atomic():
+            cnt = PaymentTransaction.objects.filter(institution_id=inst_id).count() + 1
+            txn = PaymentTransaction.objects.create(
+                institution_id=inst_id,
+                invoice=inv,
+                gateway=str(payload.get("gateway") or "UPI"),
+                gateway_order_id=f"ORD-{cnt:05d}",
+                gateway_payment_id=f"PAY-{cnt:05d}",
+                amount=amt,
+                status="CAPTURED",
+                webhook_verified=True,
+                paid_at=datetime.now(UTC),
+            )
+            FeeReceipt.objects.create(
+                institution_id=inst_id,
+                receipt_number=f"RCPT-{cnt:05d}",
+                payment=txn,
+                invoice=inv,
+                amount=amt,
+            )
+            inv.paid_amount += amt
+            inv.status = "PAID" if inv.paid_amount >= inv.total_amount else "PARTIAL"
+            inv.save(update_fields=["paid_amount", "status", "updated_at"])
+            if inv.fee_account:
+                inv.fee_account.total_paid += amt
+                inv.fee_account.balance_due = max(Decimal("0"), inv.fee_account.balance_due - amt)
+                inv.fee_account.save(update_fields=["total_paid", "balance_due", "updated_at"])
+        return ActionResult(
+            True, f"Recorded payment of {fmt_money(amt)} against {inv.invoice_number}.", str(txn.id)
+        )
+
+    if action == "acc-refund":
+        ref_id = _split_opt(payload.get("refund_id"))
+        ref = RefundRequest.objects.filter(institution_id=inst_id, id=ref_id).first()
+        if not ref:
+            return ActionResult(False, "Refund request not found.")
+        ref.status = _split_opt(payload.get("decision")) or "PROCESSED"
+        ref.processed_at = datetime.now(UTC)
+        ref.save(update_fields=["status", "processed_at", "updated_at"])
+        return ActionResult(True, f"Refund updated to {ref.status}.", str(ref.id))
+
+    if action == "acc-concession":
+        stu_uid = _split_opt(payload.get("student_user_id"))
+        amt = _safe_dec(payload.get("amount"))
+        acct = StudentFeeAccount.objects.filter(
+            institution_id=inst_id, student_user_id=stu_uid
+        ).first()
+        if not acct or amt <= 0:
+            return ActionResult(
+                False, "Valid student fee account and positive amount are required."
+            )
+        acct.total_refunded += amt
+        acct.balance_due = max(Decimal("0"), acct.balance_due - amt)
+        acct.save(update_fields=["total_refunded", "balance_due", "updated_at"])
+        return ActionResult(True, f"Applied concession of {fmt_money(amt)}.", str(acct.id))
+
+    if action == "acc-expense":
+        vid = _split_opt(payload.get("vendor_id"))
+        bill_no = str(payload.get("bill_number") or "").strip().upper()
+        amt = _safe_dec(payload.get("amount"))
+        if vid in ("", "NONE") or not bill_no or amt <= 0:
+            return ActionResult(False, "Vendor, bill number, and positive amount are required.")
+        obj = VendorBill.objects.create(
+            institution_id=inst_id,
+            vendor_id=vid,
+            bill_number=bill_no,
+            bill_date=date.today(),
+            due_date=date.today() + timedelta(days=30),
+            amount=amt,
+            description=str(payload.get("description") or "").strip(),
+            status="APPROVED",
+        )
+        return ActionResult(True, f"Vendor bill {bill_no} recorded.", str(obj.id))
+
+    if action == "acc-budget":
+        did = _split_opt(payload.get("department_id"))
+        fy = str(payload.get("fiscal_year") or "2026-27").strip()
+        amt = _safe_dec(payload.get("allocated_amount"))
+        if did in ("", "NONE") or amt <= 0:
+            return ActionResult(False, "Department and positive allocation amount are required.")
+        obj, _ = DepartmentBudget.objects.update_or_create(
+            institution_id=inst_id,
+            department_id=did,
+            fiscal_year=fy,
+            defaults={"allocated_amount": amt},
+        )
+        return ActionResult(True, f"Saved budget {fmt_money(amt)} for FY {fy}.", str(obj.id))
+
+    if action == "acc-payroll":
+        yr = _safe_int(payload.get("year"), 2026)
+        mo = max(1, min(12, _safe_int(payload.get("month"), 12)))
+        emps = list(Employee.objects.filter(institution_id=inst_id, status="ACTIVE"))
+        if not emps:
+            emps = list(Employee.objects.filter(institution_id=inst_id))
+        with transaction.atomic():
+            run, _ = PayrollRun.objects.get_or_create(
+                institution_id=inst_id,
+                year=yr,
+                month=mo,
+                defaults={"status": "PROCESSED", "processed_at": datetime.now(UTC)},
+            )
+            gross_sum, ded_sum, net_sum = Decimal("0"), Decimal("0"), Decimal("0")
+            for emp in emps:
+                basic = emp.base_salary or Decimal("50000")
+                allow = (basic * Decimal("0.20")).quantize(Decimal("0.01"))
+                ded = (basic * Decimal("0.10")).quantize(Decimal("0.01"))
+                net = basic + allow - ded
+                Payslip.objects.update_or_create(
+                    institution_id=inst_id,
+                    payroll_run=run,
+                    employee=emp,
+                    defaults={
+                        "basic_pay": basic,
+                        "allowances": allow,
+                        "deductions": ded,
+                        "net_pay": net,
+                        "payable_days": 30,
+                    },
+                )
+                gross_sum += basic + allow
+                ded_sum += ded
+                net_sum += net
+            run.total_gross = gross_sum
+            run.total_deductions = ded_sum
+            run.total_net = net_sum
+            run.status = "PROCESSED"
+            run.processed_at = datetime.now(UTC)
+            run.save()
+        return ActionResult(
+            True, f"Processed payroll {yr}-{mo:02d} for {len(emps)} employees.", str(run.id)
+        )
+
+    return ActionResult(False, f"Unsupported accountant action: {action}")
+
+
+# ============================================================================
+# PRINCIPAL PORTAL (7 modules)
+# ============================================================================
+
+
+def principal_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/principal?section={sec}"
+    names = user_name_map(inst_id)
+    depts = list(Department.objects.filter(institution_id=inst_id, is_active=True))
+
+    if sec == "approvals":
+        apvs = list(
+            ApprovalRequest.objects.filter(institution_id=inst_id).order_by("-created_at")[:50]
+        )
+        rows = [
+            [
+                str(a.id)[:8],
+                a.entity_type,
+                a.title,
+                names.get(str(a.requested_by_id), "-"),
+                fmt_date(a.created_at),
+                a.status,
+            ]
+            for a in apvs
+        ]
+        pending_opts = [
+            f"{a.id}|{a.title} ({a.entity_type})" for a in apvs if a.status == "PENDING"
+        ]
+        return {
+            "page_title": "Institutional Approvals",
+            "subtitle": "Executive sign-off on faculty leaves, expenditures, and escalations.",
+            "sections": [
+                table_spec(
+                    "Approval Requests",
+                    ["Ref", "Category", "Title", "Requested By", "Date", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Decide Pending Approval",
+                    "prin-decide",
+                    url,
+                    [
+                        {
+                            "name": "approval_id",
+                            "label": "Pending Request",
+                            "type": "select",
+                            "required": True,
+                            "options": pending_opts or ["NONE|No pending requests"],
+                        },
+                        {
+                            "name": "decision",
+                            "label": "Decision",
+                            "type": "select",
+                            "required": True,
+                            "options": ["APPROVED|Approve", "REJECTED|Reject"],
+                        },
+                    ],
+                    "Submit Decision",
+                )
+            ],
+        }
+
+    if sec == "results":
+        sessions = list(ExamSession.objects.filter(institution_id=inst_id).order_by("-start_date"))
+        rows = []
+        for s in sessions:
+            cnt = StudentSemesterResult.objects.filter(
+                institution_id=inst_id, exam_session=s
+            ).count()
+            passed = StudentSemesterResult.objects.filter(
+                institution_id=inst_id, exam_session=s, result_status="PASS"
+            ).count()
+            pct = f"{(passed * 100 / cnt):.1f}%" if cnt else "-"
+            rows.append(
+                [
+                    s.code,
+                    s.name,
+                    s.exam_type,
+                    str(cnt),
+                    pct,
+                    "Published" if s.results_published else "Pending",
+                ]
+            )
+        return {
+            "page_title": "Institution Results & Pass Analytics",
+            "subtitle": "Cohort-wide pass percentages across examination sessions.",
+            "sections": [
+                table_spec(
+                    "Examination Results Summary",
+                    ["Code", "Session", "Type", "Candidates", "Pass Rate", "State"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "departments":
+        rows = []
+        for d in depts:
+            fac_c = Employee.objects.filter(institution_id=inst_id, department=d).count()
+            stu_c = StudentRecord.objects.filter(institution_id=inst_id, department_id=d.id).count()
+            rows.append(
+                [
+                    d.code,
+                    d.name,
+                    names.get(str(d.head_user_id), "Vacant") if d.head_user_id else "Vacant",
+                    str(fac_c),
+                    str(stu_c),
+                ]
+            )
+        return {
+            "page_title": "Departments Performance",
+            "subtitle": "Department leadership, faculty staffing, and student strength.",
+            "sections": [
+                table_spec(
+                    "Departments", ["Code", "Department", "HOD", "Faculty", "Students"], rows
+                )
+            ],
+        }
+
+    if sec == "accreditation":
+        cycles = list(AccreditationCycle.objects.filter(institution_id=inst_id))
+        metrics = list(
+            AccreditationMetric.objects.select_related("cycle").filter(institution_id=inst_id)[:50]
+        )
+        return {
+            "page_title": "NAAC / NBA Accreditation Readiness",
+            "subtitle": "Monitor institutional accreditation cycles and criterion targets.",
+            "sections": [
+                table_spec(
+                    "Accreditation Cycles",
+                    ["Code", "Framework", "Title", "Year", "Status"],
+                    [
+                        [c.code, c.framework, c.title, c.academic_year_code, c.status]
+                        for c in cycles
+                    ],
+                ),
+                table_spec(
+                    "Criterion Metrics",
+                    ["Criterion", "Title", "Target", "Achieved", "Cycle"],
+                    [
+                        [
+                            m.criterion_code,
+                            m.title,
+                            m.target_value,
+                            m.achieved_value,
+                            m.cycle.code if m.cycle else "-",
+                        ]
+                        for m in metrics
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "circulars":
+        circs = list(
+            Circular.objects.filter(institution_id=inst_id).order_by(
+                "-published_at", "-created_at"
+            )[:40]
+        )
+        rows = [
+            [
+                c.title,
+                c.category,
+                c.target_audience,
+                fmt_date(c.published_at or c.created_at),
+                c.status,
+            ]
+            for c in circs
+        ]
+        return {
+            "page_title": "Official Institutional Circulars",
+            "subtitle": "Broadcast official principal directives to campus.",
+            "sections": [
+                table_spec("Circulars", ["Title", "Category", "Audience", "Date", "Status"], rows)
+            ],
+            "forms": [
+                form_spec(
+                    "Publish Official Circular",
+                    "prin-circular",
+                    url,
+                    [
+                        {"name": "title", "label": "Title", "type": "text", "required": True},
+                        {
+                            "name": "target_audience",
+                            "label": "Audience",
+                            "type": "select",
+                            "required": True,
+                            "options": ["ALL", "FACULTY", "STUDENTS", "PARENTS"],
+                        },
+                        {
+                            "name": "body",
+                            "label": "Directive Content",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Publish Circular",
+                )
+            ],
+        }
+
+    if sec == "analytics":
+        stu_c = StudentRecord.objects.filter(institution_id=inst_id).count()
+        emp_c = Employee.objects.filter(institution_id=inst_id).count()
+        att_tot = StudentAttendance.objects.filter(institution_id=inst_id).count()
+        att_pres = StudentAttendance.objects.filter(
+            institution_id=inst_id, status="PRESENT"
+        ).count()
+        accts = list(StudentFeeAccount.objects.filter(institution_id=inst_id))
+        paid = sum((a.total_paid for a in accts), Decimal("0"))
+        billed = sum((a.total_billed for a in accts), Decimal("0"))
+        return {
+            "page_title": "Executive Institutional Analytics",
+            "subtitle": "Cross-functional KPIs across academics, HR, attendance, and finance.",
+            "kpis": [
+                {
+                    "label": "Students / Faculty",
+                    "value": f"{stu_c} / {emp_c}",
+                    "sub": f"{len(depts)} active departments",
+                },
+                {
+                    "label": "Campus Attendance",
+                    "value": f"{(att_pres * 100 / att_tot):.1f}%" if att_tot else "0%",
+                    "sub": f"{att_tot} logs",
+                },
+                {
+                    "label": "Fee Recovery",
+                    "value": fmt_money(paid),
+                    "sub": f"of {fmt_money(billed)} billed",
+                },
+                {
+                    "label": "Active Courses",
+                    "value": str(
+                        Course.objects.filter(institution_id=inst_id, is_active=True).count()
+                    ),
+                    "sub": f"{Programme.objects.filter(institution_id=inst_id).count()} programmes",
+                },
+            ],
+            "sections": [],
+        }
+
+    # overview
+    return {
+        "page_title": "Principal Dashboard",
+        "subtitle": "Institution-wide academic, financial, and accreditation overview.",
+        "kpis": [
+            {"label": "Departments", "value": str(len(depts)), "sub": "Active academic units"},
+            {
+                "label": "Enrolled Students",
+                "value": str(StudentRecord.objects.filter(institution_id=inst_id).count()),
+                "sub": "Active student body",
+            },
+            {
+                "label": "Faculty & Staff",
+                "value": str(Employee.objects.filter(institution_id=inst_id).count()),
+                "sub": "Active payroll headcount",
+            },
+            {
+                "label": "Pending Approvals",
+                "value": str(
+                    ApprovalRequest.objects.filter(institution_id=inst_id, status="PENDING").count()
+                ),
+                "sub": "Requires principal review",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Recent Circulars",
+                ["Title", "Category", "Audience", "Date", "Status"],
+                [
+                    [
+                        c.title,
+                        c.category,
+                        c.target_audience,
+                        fmt_date(c.published_at or c.created_at),
+                        c.status,
+                    ]
+                    for c in Circular.objects.filter(institution_id=inst_id).order_by(
+                        "-created_at"
+                    )[:6]
+                ],
+            )
+        ],
+    }
+
+
+def principal_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "prin-decide":
+        aid = _split_opt(payload.get("approval_id"))
+        apv = ApprovalRequest.objects.filter(institution_id=inst_id, id=aid).first()
+        if not apv:
+            return ActionResult(False, "Approval request not found.")
+        apv.status = _split_opt(payload.get("decision")) or "APPROVED"
+        apv.decided_at = datetime.now(UTC)
+        apv.save(update_fields=["status", "decided_at", "updated_at"])
+        return ActionResult(True, f"Request marked {apv.status}.", str(apv.id))
+
+    if action == "prin-circular":
+        title = str(payload.get("title") or "").strip()
+        body = str(payload.get("body") or "").strip()
+        if not title or not body:
+            return ActionResult(False, "Title and circular body are required.")
+        obj = Circular.objects.create(
+            institution_id=inst_id,
+            title=title,
+            body=body,
+            category="EXECUTIVE",
+            target_audience=str(payload.get("target_audience") or "ALL"),
+            status="PUBLISHED",
+            published_at=datetime.now(UTC),
+            published_by_id=UUID(user_id),
+        )
+        return ActionResult(True, f"Circular '{title}' published.", str(obj.id))
+
+    return ActionResult(False, f"Unsupported principal action: {action}")
+
+
+# ============================================================================
+# NAAC / IQAC PORTAL (5 modules)
+# ============================================================================
+
+
+def naac_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/naac?section={sec}"
+    cycles = list(AccreditationCycle.objects.filter(institution_id=inst_id))
+    metrics = list(
+        AccreditationMetric.objects.select_related("cycle")
+        .filter(institution_id=inst_id)
+        .order_by("criterion_code")
+    )
+    cycle_opts = [f"{c.id}|{c.code} ({c.framework})" for c in cycles]
+    metric_opts = [f"{m.id}|{m.criterion_code} — {m.title}" for m in metrics]
+
+    if sec == "cycles":
+        rows = [[c.code, c.framework, c.title, c.academic_year_code, c.status] for c in cycles]
+        return {
+            "page_title": "Accreditation Cycles",
+            "subtitle": "Configure NAAC, NBA, and NIRF institutional assessment cycles.",
+            "sections": [
+                table_spec(
+                    "Accreditation Cycles",
+                    ["Code", "Framework", "Title", "Academic Year", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Create Accreditation Cycle",
+                    "naac-cycle",
+                    url,
+                    [
+                        {
+                            "name": "framework",
+                            "label": "Framework",
+                            "type": "select",
+                            "required": True,
+                            "options": ["NAAC", "NBA", "NIRF", "ISO"],
+                        },
+                        {
+                            "name": "code",
+                            "label": "Cycle Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "NAAC-2026",
+                        },
+                        {"name": "title", "label": "Title", "type": "text", "required": True},
+                        {
+                            "name": "academic_year_code",
+                            "label": "Academic Year",
+                            "type": "text",
+                            "required": True,
+                            "default": "AY2026-27",
+                        },
+                    ],
+                    "Create Cycle",
+                )
+            ],
+        }
+
+    if sec == "criteria":
+        rows = [
+            [
+                m.cycle.code if m.cycle else "-",
+                m.criterion_code,
+                m.title,
+                m.target_value,
+                m.achieved_value,
+                m.narrative[:60],
+            ]
+            for m in metrics
+        ]
+        return {
+            "page_title": "Criteria & Metrics",
+            "subtitle": "NAAC Criteria I-VII quantitative and qualitative targets.",
+            "sections": [
+                table_spec(
+                    "Criterion Metrics",
+                    ["Cycle", "Criterion", "Metric", "Target", "Achieved", "Narrative"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Add / Update Criterion Metric",
+                    "naac-metric",
+                    url,
+                    [
+                        {
+                            "name": "cycle_id",
+                            "label": "Cycle",
+                            "type": "select",
+                            "required": True,
+                            "options": cycle_opts or ["NONE|Create Cycle first"],
+                        },
+                        {
+                            "name": "criterion_code",
+                            "label": "Criterion Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "C3.1",
+                        },
+                        {
+                            "name": "title",
+                            "label": "Metric Title",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "target_value",
+                            "label": "Target",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "achieved_value",
+                            "label": "Achieved",
+                            "type": "text",
+                            "required": True,
+                        },
+                    ],
+                    "Save Metric",
+                )
+            ],
+        }
+
+    if sec == "evidence":
+        items = list(EvidenceItem.objects.select_related("metric").filter(institution_id=inst_id))
+        rows = [
+            [
+                e.metric.criterion_code if e.metric else "-",
+                e.title,
+                "Verified" if e.verified else "Pending",
+                fmt_date(e.created_at),
+            ]
+            for e in items
+        ]
+        pending_opts = [f"{e.id}|{e.title}" for e in items if not e.verified]
+        return {
+            "page_title": "Evidence Verification",
+            "subtitle": "Verify department-submitted IQAC supporting evidence items.",
+            "sections": [
+                table_spec(
+                    "Evidence Submissions",
+                    ["Criterion", "Evidence Title", "Verification", "Uploaded"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Verify Evidence Item",
+                    "naac-verify",
+                    url,
+                    [
+                        {
+                            "name": "evidence_id",
+                            "label": "Pending Evidence",
+                            "type": "select",
+                            "required": True,
+                            "options": pending_opts or ["NONE|All evidence verified"],
+                        },
+                        {
+                            "name": "verified",
+                            "label": "Action",
+                            "type": "select",
+                            "required": True,
+                            "options": ["YES|Verify & Accept", "NO|Keep Pending"],
+                        },
+                    ],
+                    "Verify Evidence",
+                ),
+                form_spec(
+                    "Log Direct IQAC Evidence",
+                    "naac-evidence",
+                    url,
+                    [
+                        {
+                            "name": "metric_id",
+                            "label": "Criterion Metric",
+                            "type": "select",
+                            "required": True,
+                            "options": metric_opts or ["NONE|No metrics"],
+                        },
+                        {
+                            "name": "title",
+                            "label": "Evidence Description",
+                            "type": "text",
+                            "required": True,
+                        },
+                    ],
+                    "Add Evidence",
+                ),
+            ],
+        }
+
+    if sec == "reports":
+        audits = list(
+            IqacAuditReport.objects.select_related("cycle").filter(institution_id=inst_id)
+        )
+        atrs = list(
+            ActionTakenReport.objects.select_related("cycle").filter(institution_id=inst_id)
+        )
+        return {
+            "page_title": "IQAC & SSR Reports",
+            "subtitle": "Self-Study Report summaries, IQAC audits, and Action Taken Reports.",
+            "sections": [
+                table_spec(
+                    "IQAC Audit Reports",
+                    ["Report #", "Cycle", "Score", "Summary", "Generated"],
+                    [
+                        [
+                            a.report_number,
+                            a.cycle.code if a.cycle else "-",
+                            str(a.overall_score),
+                            a.summary[:60],
+                            fmt_date(a.generated_at),
+                        ]
+                        for a in audits
+                    ],
+                ),
+                table_spec(
+                    "Action Taken Reports",
+                    ["Cycle", "Source", "Finding", "Action Taken", "Status"],
+                    [
+                        [
+                            r.cycle.code if r.cycle else "-",
+                            r.source,
+                            r.finding_summary[:40],
+                            r.action_taken[:40],
+                            r.status,
+                        ]
+                        for r in atrs
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Generate IQAC Audit Report",
+                    "naac-report",
+                    url,
+                    [
+                        {
+                            "name": "cycle_id",
+                            "label": "Cycle",
+                            "type": "select",
+                            "required": True,
+                            "options": cycle_opts or ["NONE|No cycle"],
+                        },
+                        {
+                            "name": "overall_score",
+                            "label": "Overall CGPA / Score",
+                            "type": "number",
+                            "required": True,
+                            "default": "3.45",
+                        },
+                        {
+                            "name": "summary",
+                            "label": "Audit Summary",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Generate Report",
+                )
+            ],
+        }
+
+    # overview
+    return {
+        "page_title": "NAAC / IQAC Dashboard",
+        "subtitle": "Quality assurance metrics, evidence audits, and institutional readiness.",
+        "kpis": [
+            {
+                "label": "Accreditation Cycles",
+                "value": str(len(cycles)),
+                "sub": "Configured cycles",
+            },
+            {"label": "Criterion Metrics", "value": str(len(metrics)), "sub": "Tracked KPIs"},
+            {
+                "label": "Verified Evidence",
+                "value": str(
+                    EvidenceItem.objects.filter(institution_id=inst_id, verified=True).count()
+                ),
+                "sub": "Approved records",
+            },
+            {
+                "label": "IQAC Reports",
+                "value": str(IqacAuditReport.objects.filter(institution_id=inst_id).count()),
+                "sub": "Audit reports",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Active Cycles",
+                ["Code", "Framework", "Title", "Year", "Status"],
+                [[c.code, c.framework, c.title, c.academic_year_code, c.status] for c in cycles],
+            ),
+        ],
+    }
+
+
+def naac_action(inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]) -> ActionResult:
+    if action == "naac-cycle":
+        code = str(payload.get("code") or "").strip().upper()
+        title = str(payload.get("title") or "").strip()
+        if not code or not title:
+            return ActionResult(False, "Cycle code and title are required.")
+        if AccreditationCycle.objects.filter(institution_id=inst_id, code=code).exists():
+            return ActionResult(False, f"Cycle {code} already exists.")
+        obj = AccreditationCycle.objects.create(
+            institution_id=inst_id,
+            framework=str(payload.get("framework") or "NAAC"),
+            code=code,
+            title=title,
+            academic_year_code=str(payload.get("academic_year_code") or "AY2026-27"),
+            status="IN_PROGRESS",
+        )
+        return ActionResult(True, f"Cycle {code} created.", str(obj.id))
+
+    if action == "naac-metric":
+        cid = _split_opt(payload.get("cycle_id"))
+        ccode = str(payload.get("criterion_code") or "").strip().upper()
+        title = str(payload.get("title") or "").strip()
+        if cid in ("", "NONE") or not ccode or not title:
+            return ActionResult(False, "Cycle, criterion code, and title are required.")
+        obj = AccreditationMetric.objects.create(
+            institution_id=inst_id,
+            cycle_id=cid,
+            criterion_code=ccode,
+            title=title,
+            target_value=str(payload.get("target_value") or ""),
+            achieved_value=str(payload.get("achieved_value") or ""),
+        )
+        return ActionResult(True, f"Metric {ccode} recorded.", str(obj.id))
+
+    if action == "naac-verify":
+        eid = _split_opt(payload.get("evidence_id"))
+        ev = EvidenceItem.objects.filter(institution_id=inst_id, id=eid).first()
+        if not ev:
+            return ActionResult(False, "Evidence item not found.")
+        ev.verified = _split_opt(payload.get("verified")) == "YES"
+        ev.save(update_fields=["verified", "updated_at"])
+        return ActionResult(
+            True,
+            f"Evidence '{ev.title}' {'verified' if ev.verified else 'unverified'}.",
+            str(ev.id),
+        )
+
+    if action == "naac-evidence":
+        mid = _split_opt(payload.get("metric_id"))
+        title = str(payload.get("title") or "").strip()
+        if mid in ("", "NONE") or not title:
+            return ActionResult(False, "Metric and title are required.")
+        obj = EvidenceItem.objects.create(
+            institution_id=inst_id, metric_id=mid, title=title, verified=True
+        )
+        return ActionResult(True, f"Evidence '{title}' logged.", str(obj.id))
+
+    if action == "naac-report":
+        cid = _split_opt(payload.get("cycle_id"))
+        summary = str(payload.get("summary") or "").strip()
+        if cid in ("", "NONE") or not summary:
+            return ActionResult(False, "Cycle and summary are required.")
+        cnt = IqacAuditReport.objects.filter(institution_id=inst_id).count() + 1
+        obj = IqacAuditReport.objects.create(
+            institution_id=inst_id,
+            cycle_id=cid,
+            report_number=f"IQAC-{cnt:04d}",
+            summary=summary,
+            overall_score=_safe_dec(payload.get("overall_score"), "3.4"),
+        )
+        return ActionResult(True, f"Generated {obj.report_number}.", str(obj.id))
+
+    return ActionResult(False, f"Unsupported NAAC action: {action}")
+
+
+# ============================================================================
+# LIBRARY PORTAL (6 modules)
+# ============================================================================
+
+
+def library_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/library?section={sec}"
+    books = list(LibraryBook.objects.filter(institution_id=inst_id).order_by("title"))
+    loans = list(
+        LibraryLoan.objects.select_related("book")
+        .filter(institution_id=inst_id)
+        .order_by("-issued_at")[:60]
+    )
+    names = user_name_map(inst_id)
+    slookup = student_lookup(inst_id)
+
+    book_opts = [f"{b.id}|{b.title} ({b.available_copies}/{b.total_copies} avail)" for b in books]
+    borrower_opts = [
+        f"{u.id}|{u.full_name or u.email}"
+        for u in User.objects.filter(institution_id=inst_id, is_active=True)[:50]
+    ]
+
+    if sec == "catalogue":
+        rows = [
+            [b.isbn, b.title, b.author, str(b.total_copies), str(b.available_copies)] for b in books
+        ]
+        return {
+            "page_title": "Library Catalogue",
+            "subtitle": "Manage physical book stock, ISBN index, and copy availability.",
+            "sections": [
+                table_spec(
+                    "Book Holdings", ["ISBN", "Title", "Author", "Total Copies", "Available"], rows
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Add Book to Catalogue",
+                    "lib-add-book",
+                    url,
+                    [
+                        {"name": "isbn", "label": "ISBN", "type": "text", "required": True},
+                        {"name": "title", "label": "Book Title", "type": "text", "required": True},
+                        {"name": "author", "label": "Author", "type": "text", "required": True},
+                        {
+                            "name": "total_copies",
+                            "label": "Copies",
+                            "type": "number",
+                            "required": True,
+                            "default": "5",
+                        },
+                    ],
+                    "Add Book",
+                )
+            ],
+        }
+
+    if sec == "circulation":
+        rows = [
+            [
+                loan.book.title if loan.book else "-",
+                slookup[str(loan.borrower_user_id)].full_name
+                if str(loan.borrower_user_id) in slookup
+                else names.get(str(loan.borrower_user_id), "-"),
+                fmt_date(loan.issued_at),
+                fmt_date(loan.due_date),
+                fmt_date(loan.returned_at),
+                loan.status,
+            ]
+            for loan in loans
+        ]
+        active_opts = [
+            f"{loan.id}|{loan.book.title} -> {names.get(str(loan.borrower_user_id), 'Member')}"
+            for loan in loans
+            if loan.status == "ISSUED"
+        ]
+        return {
+            "page_title": "Issue & Return Circulation",
+            "subtitle": "Issue books to members and record counter returns.",
+            "sections": [
+                table_spec(
+                    "Active & Recent Loans",
+                    ["Book", "Borrower", "Issued", "Due Date", "Returned", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Issue Book",
+                    "lib-issue",
+                    url,
+                    [
+                        {
+                            "name": "book_id",
+                            "label": "Book",
+                            "type": "select",
+                            "required": True,
+                            "options": book_opts or ["NONE|No books"],
+                        },
+                        {
+                            "name": "borrower_user_id",
+                            "label": "Borrower",
+                            "type": "select",
+                            "required": True,
+                            "options": borrower_opts or ["NONE|No users"],
+                        },
+                        {
+                            "name": "days",
+                            "label": "Loan Days",
+                            "type": "number",
+                            "required": True,
+                            "default": "14",
+                        },
+                    ],
+                    "Issue Book",
+                ),
+                form_spec(
+                    "Return Issued Book",
+                    "lib-return",
+                    url,
+                    [
+                        {
+                            "name": "loan_id",
+                            "label": "Active Loan",
+                            "type": "select",
+                            "required": True,
+                            "options": active_opts or ["NONE|No open loans"],
+                        }
+                    ],
+                    "Record Return",
+                ),
+            ],
+        }
+
+    if sec == "reservations":
+        reserved = [loan for loan in loans if loan.status in ("RESERVED", "HOLD")]
+        rows = [
+            [
+                loan.book.title if loan.book else "-",
+                names.get(str(loan.borrower_user_id), "-"),
+                fmt_date(loan.issued_at),
+                loan.status,
+            ]
+            for loan in reserved
+        ]
+        return {
+            "page_title": "Book Reservations",
+            "subtitle": "Active book hold requests awaiting member pickup.",
+            "sections": [
+                table_spec(
+                    "Reservations Queue", ["Book", "Member", "Requested Date", "Status"], rows
+                )
+            ],
+        }
+
+    if sec == "fines":
+        fined = [
+            loan
+            for loan in loans
+            if (loan.fine_amount or 0) > 0
+            or (loan.status == "ISSUED" and loan.due_date < date.today())
+        ]
+        rows = [
+            [
+                loan.book.title if loan.book else "-",
+                names.get(str(loan.borrower_user_id), "-"),
+                fmt_date(loan.due_date),
+                fmt_money(loan.fine_amount),
+                loan.status,
+            ]
+            for loan in fined
+        ]
+        return {
+            "page_title": "Overdue Fines",
+            "subtitle": "Overdue loans and late-return fine ledger.",
+            "sections": [
+                table_spec(
+                    "Fine Ledger",
+                    ["Book", "Member", "Due Date", "Fine Amount", "Loan Status"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "no-dues":
+        clrs = list(GraduationClearance.objects.filter(institution_id=inst_id)[:50])
+        rows = [
+            [
+                slookup[str(c.student_user_id)].roll_number
+                if str(c.student_user_id) in slookup
+                else "-",
+                slookup[str(c.student_user_id)].full_name
+                if str(c.student_user_id) in slookup
+                else names.get(str(c.student_user_id), "-"),
+                "Cleared" if c.library_cleared else "Pending",
+                "Cleared" if c.all_cleared else "In Progress",
+            ]
+            for c in clrs
+        ]
+        pend_opts = [
+            f"{c.id}|"
+            + (
+                slookup[str(c.student_user_id)].full_name
+                if str(c.student_user_id) in slookup
+                else str(c.student_user_id)[:8]
+            )
+            for c in clrs
+            if not c.library_cleared
+        ]
+        return {
+            "page_title": "Library No-Dues Clearance",
+            "subtitle": "Verify zero pending loans or fines and approve graduation clearance.",
+            "sections": [
+                table_spec(
+                    "Student Clearances",
+                    ["Roll #", "Student", "Library Status", "Overall Clearance"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Approve Library No-Dues",
+                    "lib-nodues",
+                    url,
+                    [
+                        {
+                            "name": "clearance_id",
+                            "label": "Pending Student Clearance",
+                            "type": "select",
+                            "required": True,
+                            "options": pend_opts or ["NONE|All students cleared"],
+                        }
+                    ],
+                    "Grant Library Clearance",
+                )
+            ],
+        }
+
+    # overview
+    total_copies = sum(b.total_copies for b in books)
+    avail_copies = sum(b.available_copies for b in books)
+    return {
+        "page_title": "Central Library Dashboard",
+        "subtitle": "Book holdings, active circulation, and no-dues clearance.",
+        "kpis": [
+            {
+                "label": "Book Titles",
+                "value": str(len(books)),
+                "sub": f"{total_copies} total copies",
+            },
+            {"label": "Available Stock", "value": str(avail_copies), "sub": "Ready on shelf"},
+            {
+                "label": "Active Loans",
+                "value": str(sum(1 for loan in loans if loan.status == "ISSUED")),
+                "sub": "Currently issued",
+            },
+            {
+                "label": "Pending No-Dues",
+                "value": str(
+                    GraduationClearance.objects.filter(
+                        institution_id=inst_id, library_cleared=False
+                    ).count()
+                ),
+                "sub": "Awaiting sign-off",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Recent Circulation",
+                ["Book", "Member", "Issued", "Due Date", "Status"],
+                [
+                    [
+                        loan.book.title if loan.book else "-",
+                        names.get(str(loan.borrower_user_id), "-"),
+                        fmt_date(loan.issued_at),
+                        fmt_date(loan.due_date),
+                        loan.status,
+                    ]
+                    for loan in loans[:8]
+                ],
+            )
+        ],
+    }
+
+
+def library_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "lib-add-book":
+        isbn = str(payload.get("isbn") or "").strip()
+        title = str(payload.get("title") or "").strip()
+        author = str(payload.get("author") or "").strip()
+        copies = max(1, _safe_int(payload.get("total_copies"), 1))
+        if not isbn or not title or not author:
+            return ActionResult(False, "ISBN, title, and author are required.")
+        obj = LibraryBook.objects.create(
+            institution_id=inst_id,
+            isbn=isbn,
+            title=title,
+            author=author,
+            total_copies=copies,
+            available_copies=copies,
+        )
+        return ActionResult(True, f"Added '{title}' ({copies} copies).", str(obj.id))
+
+    if action == "lib-issue":
+        bid = _split_opt(payload.get("book_id"))
+        buid = _split_opt(payload.get("borrower_user_id"))
+        days = max(1, _safe_int(payload.get("days"), 14))
+        with transaction.atomic():
+            book = (
+                LibraryBook.objects.select_for_update()
+                .filter(institution_id=inst_id, id=bid)
+                .first()
+            )
+            if not book or buid in ("", "NONE"):
+                return ActionResult(False, "Valid book and borrower are required.")
+            if book.available_copies < 1:
+                return ActionResult(False, "No available copies on shelf.")
+            book.available_copies -= 1
+            book.save(update_fields=["available_copies", "updated_at"])
+            loan = LibraryLoan.objects.create(
+                institution_id=inst_id,
+                book=book,
+                borrower_user_id=buid,
+                due_date=date.today() + timedelta(days=days),
+                status="ISSUED",
+            )
+        return ActionResult(
+            True, f"Issued '{book.title}' until {loan.due_date.isoformat()}.", str(loan.id)
+        )
+
+    if action == "lib-return":
+        lid = _split_opt(payload.get("loan_id"))
+        with transaction.atomic():
+            loan = (
+                LibraryLoan.objects.select_related("book")
+                .filter(institution_id=inst_id, id=lid)
+                .first()
+            )
+            if not loan or loan.status != "ISSUED":
+                return ActionResult(False, "Active loan not found.")
+            overdue = max(0, (date.today() - loan.due_date).days)
+            loan.returned_at = datetime.now(UTC)
+            loan.fine_amount = Decimal(overdue * 10)
+            loan.status = "RETURNED"
+            loan.save(update_fields=["returned_at", "fine_amount", "status", "updated_at"])
+            loan.book.available_copies += 1
+            loan.book.save(update_fields=["available_copies", "updated_at"])
+        return ActionResult(
+            True, f"Book returned (fine: {fmt_money(loan.fine_amount)}).", str(loan.id)
+        )
+
+    if action == "lib-nodues":
+        cid = _split_opt(payload.get("clearance_id"))
+        clr = GraduationClearance.objects.filter(institution_id=inst_id, id=cid).first()
+        if not clr:
+            return ActionResult(False, "Clearance record not found.")
+        clr.library_cleared = True
+        clr.all_cleared = (
+            clr.library_cleared and clr.hostel_cleared and clr.finance_cleared and clr.lab_cleared
+        )
+        clr.save(update_fields=["library_cleared", "all_cleared", "updated_at"])
+        return ActionResult(True, "Library no-dues clearance granted.", str(clr.id))
+
+    return ActionResult(False, f"Unsupported library action: {action}")
+
+
+# ============================================================================
+# NON-TEACHING STAFF PORTAL (7 modules)
+# ============================================================================
+
+
+def non_teaching_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/non-teaching?section={sec}"
+    names = user_name_map(inst_id)
+    slookup = student_lookup(inst_id)
+    uid = UUID(user_id)
+
+    if sec == "tasks":
+        tix = list(
+            MaintenanceTicket.objects.select_related("facility")
+            .filter(institution_id=inst_id)
+            .order_by("-created_at")[:50]
+        )
+        rows = [
+            [
+                str(t.id)[:8],
+                t.facility.name if t.facility else "-",
+                t.title,
+                t.priority,
+                fmt_date(t.created_at),
+                t.status,
+            ]
+            for t in tix
+        ]
+        return {
+            "page_title": "Assigned Campus Tasks",
+            "subtitle": "Daily facility inspections, operational tickets, and service logs.",
+            "sections": [
+                table_spec(
+                    "Operational Work Queue",
+                    ["Ref", "Facility", "Task", "Priority", "Logged", "Status"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "transport":
+        routes = list(TransportRoute.objects.filter(institution_id=inst_id))
+        passes = list(
+            TransportPass.objects.select_related("route").filter(institution_id=inst_id)[:50]
+        )
+        r_rows = [
+            [r.route_code, r.name, r.vehicle_number, f"{r.occupied_seats}/{r.capacity}"]
+            for r in routes
+        ]
+        p_rows = [
+            [
+                slookup[str(p.student_user_id)].full_name
+                if str(p.student_user_id) in slookup
+                else names.get(str(p.student_user_id), "-"),
+                p.route.route_code if p.route else "-",
+                fmt_date(p.valid_until),
+                p.status,
+            ]
+            for p in passes
+        ]
+        r_opts = [f"{r.id}|{r.route_code} — {r.name}" for r in routes]
+        s_opts = [
+            f"{s.user_id}|{s.roll_number or s.admission_number} — {s.full_name}"
+            for s in StudentRecord.objects.filter(institution_id=inst_id, user__isnull=False)[:50]
+        ]
+        return {
+            "page_title": "Transport Desk",
+            "subtitle": "Bus routes, vehicle capacity utilization, and student pass issuance.",
+            "sections": [
+                table_spec("Bus Routes", ["Code", "Route", "Vehicle #", "Seats Used"], r_rows),
+                table_spec(
+                    "Student Transport Passes",
+                    ["Student", "Route", "Valid Until", "Status"],
+                    p_rows,
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Issue Transport Pass",
+                    "nts-transport",
+                    url,
+                    [
+                        {
+                            "name": "route_id",
+                            "label": "Route",
+                            "type": "select",
+                            "required": True,
+                            "options": r_opts or ["NONE|No routes"],
+                        },
+                        {
+                            "name": "student_user_id",
+                            "label": "Student",
+                            "type": "select",
+                            "required": True,
+                            "options": s_opts or ["NONE|No students"],
+                        },
+                        {
+                            "name": "valid_until",
+                            "label": "Valid Until",
+                            "type": "date",
+                            "required": True,
+                        },
+                    ],
+                    "Issue Pass",
+                )
+            ],
+        }
+
+    if sec == "hostel":
+        rooms = list(HostelRoom.objects.filter(institution_id=inst_id))
+        allocs = list(
+            HostelAllocation.objects.select_related("room").filter(institution_id=inst_id)[:50]
+        )
+        r_rows = [[r.hostel_name, r.room_number, f"{r.occupied_count}/{r.capacity}"] for r in rooms]
+        a_rows = [
+            [
+                slookup[str(a.student_user_id)].full_name
+                if str(a.student_user_id) in slookup
+                else names.get(str(a.student_user_id), "-"),
+                f"{a.room.hostel_name} {a.room.room_number}" if a.room else "-",
+                fmt_date(a.allocated_at),
+                a.status,
+            ]
+            for a in allocs
+        ]
+        rm_opts = [
+            f"{r.id}|{r.hostel_name} - {r.room_number} ({r.occupied_count}/{r.capacity})"
+            for r in rooms
+            if r.occupied_count < r.capacity
+        ]
+        s_opts = [
+            f"{s.user_id}|{s.roll_number or s.admission_number} — {s.full_name}"
+            for s in StudentRecord.objects.filter(institution_id=inst_id, user__isnull=False)[:50]
+        ]
+        return {
+            "page_title": "Hostel Operations",
+            "subtitle": "Room occupancy tracking and student hostel allocation.",
+            "sections": [
+                table_spec("Hostel Rooms", ["Hostel", "Room #", "Occupied / Cap"], r_rows),
+                table_spec("Allocations", ["Student", "Room", "Allocated On", "Status"], a_rows),
+            ],
+            "forms": [
+                form_spec(
+                    "Allocate Hostel Room",
+                    "nts-hostel",
+                    url,
+                    [
+                        {
+                            "name": "room_id",
+                            "label": "Available Room",
+                            "type": "select",
+                            "required": True,
+                            "options": rm_opts or ["NONE|No vacant rooms"],
+                        },
+                        {
+                            "name": "student_user_id",
+                            "label": "Student",
+                            "type": "select",
+                            "required": True,
+                            "options": s_opts or ["NONE|No students"],
+                        },
+                    ],
+                    "Allocate Room",
+                )
+            ],
+        }
+
+    if sec == "maintenance":
+        tix = list(
+            MaintenanceTicket.objects.select_related("facility")
+            .filter(institution_id=inst_id)
+            .order_by("-created_at")[:50]
+        )
+        rows = [
+            [
+                t.facility.code if t.facility else "-",
+                t.title,
+                t.priority,
+                names.get(str(t.reported_by_id), "-"),
+                t.status,
+            ]
+            for t in tix
+        ]
+        fac_opts = [
+            f"{f.id}|{f.code} — {f.name}" for f in Facility.objects.filter(institution_id=inst_id)
+        ]
+        t_opts = [f"{t.id}|{t.title} ({t.priority})" for t in tix if t.status != "RESOLVED"]
+        return {
+            "page_title": "Facility Maintenance",
+            "subtitle": "Report repairs and close resolved infrastructure tickets.",
+            "sections": [
+                table_spec(
+                    "Maintenance Tickets",
+                    ["Facility", "Issue", "Priority", "Reported By", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Log Maintenance Ticket",
+                    "nts-ticket",
+                    url,
+                    [
+                        {
+                            "name": "facility_id",
+                            "label": "Facility",
+                            "type": "select",
+                            "required": True,
+                            "options": fac_opts or ["NONE|No facilities"],
+                        },
+                        {
+                            "name": "title",
+                            "label": "Issue Summary",
+                            "type": "text",
+                            "required": True,
+                        },
+                        {
+                            "name": "priority",
+                            "label": "Priority",
+                            "type": "select",
+                            "required": True,
+                            "options": ["LOW", "MEDIUM", "HIGH", "URGENT"],
+                        },
+                        {
+                            "name": "description",
+                            "label": "Details",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Create Ticket",
+                ),
+                form_spec(
+                    "Mark Ticket Resolved",
+                    "nts-resolve",
+                    url,
+                    [
+                        {
+                            "name": "ticket_id",
+                            "label": "Open Ticket",
+                            "type": "select",
+                            "required": True,
+                            "options": t_opts or ["NONE|All resolved"],
+                        }
+                    ],
+                    "Mark Resolved",
+                ),
+            ],
+        }
+
+    if sec == "reports":
+        tot = MaintenanceTicket.objects.filter(institution_id=inst_id).count()
+        res = MaintenanceTicket.objects.filter(institution_id=inst_id, status="RESOLVED").count()
+        return {
+            "page_title": "Shift & Facility Reports",
+            "subtitle": "Summary of transport, hostel, and maintenance SLAs.",
+            "kpis": [
+                {"label": "Tickets Resolved", "value": f"{res}/{tot}", "sub": "Maintenance SLA"},
+                {
+                    "label": "Active Transport Passes",
+                    "value": str(
+                        TransportPass.objects.filter(
+                            institution_id=inst_id, status="ACTIVE"
+                        ).count()
+                    ),
+                    "sub": "Across routes",
+                },
+                {
+                    "label": "Hostel Residents",
+                    "value": str(
+                        HostelAllocation.objects.filter(
+                            institution_id=inst_id, status="ACTIVE"
+                        ).count()
+                    ),
+                    "sub": "Occupied beds",
+                },
+                {
+                    "label": "Facilities",
+                    "value": str(
+                        Facility.objects.filter(institution_id=inst_id, is_active=True).count()
+                    ),
+                    "sub": "Monitored blocks",
+                },
+            ],
+            "sections": [],
+        }
+
+    if sec == "leaves":
+        emp = Employee.objects.filter(institution_id=inst_id, user_id=uid).first()
+        reqs = (
+            list(
+                LeaveRequest.objects.select_related("leave_type").filter(
+                    institution_id=inst_id, employee=emp
+                )
+            )
+            if emp
+            else []
+        )
+        bals = (
+            list(
+                LeaveBalance.objects.select_related("leave_type").filter(
+                    institution_id=inst_id, employee=emp
+                )
+            )
+            if emp
+            else []
+        )
+        ltypes = [f"{lt.id}|{lt.name}" for lt in LeaveType.objects.filter(institution_id=inst_id)]
+        return {
+            "page_title": "My Leave Requests",
+            "subtitle": "Leave balances and time-off applications.",
+            "sections": [
+                table_spec(
+                    "Leave Balances",
+                    ["Type", "Allocated", "Used", "Remaining"],
+                    [
+                        [
+                            b.leave_type.name,
+                            str(b.allocated_days),
+                            str(b.used_days),
+                            str(b.allocated_days - b.used_days),
+                        ]
+                        for b in bals
+                    ],
+                ),
+                table_spec(
+                    "Leave Applications",
+                    ["Type", "From", "To", "Days", "Status"],
+                    [
+                        [
+                            r.leave_type.name,
+                            fmt_date(r.start_date),
+                            fmt_date(r.end_date),
+                            str(r.days_count),
+                            r.status,
+                        ]
+                        for r in reqs
+                    ],
+                ),
+            ],
+            "forms": [
+                form_spec(
+                    "Apply for Leave",
+                    "nts-leave",
+                    url,
+                    [
+                        {
+                            "name": "leave_type_id",
+                            "label": "Leave Type",
+                            "type": "select",
+                            "required": True,
+                            "options": ltypes or ["NONE|No leave types"],
+                        },
+                        {
+                            "name": "start_date",
+                            "label": "From Date",
+                            "type": "date",
+                            "required": True,
+                        },
+                        {"name": "end_date", "label": "To Date", "type": "date", "required": True},
+                        {"name": "reason", "label": "Reason", "type": "textarea", "required": True},
+                    ],
+                    "Submit Leave",
+                )
+            ],
+        }
+
+    # overview
+    return {
+        "page_title": "Non-Teaching Staff Dashboard",
+        "subtitle": "Campus transport, hostel operations, and facility maintenance desk.",
+        "kpis": [
+            {
+                "label": "Open Maintenance",
+                "value": str(
+                    MaintenanceTicket.objects.filter(institution_id=inst_id)
+                    .exclude(status="RESOLVED")
+                    .count()
+                ),
+                "sub": "Pending work",
+            },
+            {
+                "label": "Bus Routes",
+                "value": str(TransportRoute.objects.filter(institution_id=inst_id).count()),
+                "sub": "Daily shuttles",
+            },
+            {
+                "label": "Hostel Rooms",
+                "value": str(HostelRoom.objects.filter(institution_id=inst_id).count()),
+                "sub": "Blocks tracked",
+            },
+            {
+                "label": "Campus Facilities",
+                "value": str(
+                    Facility.objects.filter(institution_id=inst_id, is_active=True).count()
+                ),
+                "sub": "Active facilities",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Priority Maintenance Queue",
+                ["Facility", "Title", "Priority", "Status"],
+                [
+                    [t.facility.code if t.facility else "-", t.title, t.priority, t.status]
+                    for t in MaintenanceTicket.objects.select_related("facility")
+                    .filter(institution_id=inst_id)
+                    .order_by("-created_at")[:6]
+                ],
+            )
+        ],
+    }
+
+
+def non_teaching_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "nts-transport":
+        rid = _split_opt(payload.get("route_id"))
+        suid = _split_opt(payload.get("student_user_id"))
+        vu = _safe_date(payload.get("valid_until"), date.today() + timedelta(days=180))
+        with transaction.atomic():
+            route = (
+                TransportRoute.objects.select_for_update()
+                .filter(institution_id=inst_id, id=rid)
+                .first()
+            )
+            if not route or suid in ("", "NONE"):
+                return ActionResult(False, "Valid route and student are required.")
+            obj = TransportPass.objects.create(
+                institution_id=inst_id,
+                route=route,
+                student_user_id=suid,
+                valid_until=vu,
+                status="ACTIVE",
+            )
+            route.occupied_seats += 1
+            route.save(update_fields=["occupied_seats", "updated_at"])
+        return ActionResult(True, f"Transport pass issued on {route.route_code}.", str(obj.id))
+
+    if action == "nts-hostel":
+        rm_id = _split_opt(payload.get("room_id"))
+        suid = _split_opt(payload.get("student_user_id"))
+        with transaction.atomic():
+            room = (
+                HostelRoom.objects.select_for_update()
+                .filter(institution_id=inst_id, id=rm_id)
+                .first()
+            )
+            if not room or suid in ("", "NONE"):
+                return ActionResult(False, "Valid room and student are required.")
+            if room.occupied_count >= room.capacity:
+                return ActionResult(False, "Room is at full capacity.")
+            obj = HostelAllocation.objects.create(
+                institution_id=inst_id,
+                room=room,
+                student_user_id=suid,
+                allocated_at=date.today(),
+                status="ACTIVE",
+            )
+            room.occupied_count += 1
+            room.save(update_fields=["occupied_count", "updated_at"])
+        return ActionResult(True, f"Allocated {room.hostel_name} {room.room_number}.", str(obj.id))
+
+    if action == "nts-ticket":
+        fid = _split_opt(payload.get("facility_id"))
+        title = str(payload.get("title") or "").strip()
+        if fid in ("", "NONE") or not title:
+            return ActionResult(False, "Facility and title are required.")
+        obj = MaintenanceTicket.objects.create(
+            institution_id=inst_id,
+            facility_id=fid,
+            title=title,
+            description=str(payload.get("description") or "").strip(),
+            priority=str(payload.get("priority") or "MEDIUM"),
+            reported_by_id=UUID(user_id),
+            status="OPEN",
+        )
+        return ActionResult(True, f"Maintenance ticket '{title}' created.", str(obj.id))
+
+    if action == "nts-resolve":
+        tid = _split_opt(payload.get("ticket_id"))
+        t = MaintenanceTicket.objects.filter(institution_id=inst_id, id=tid).first()
+        if not t:
+            return ActionResult(False, "Ticket not found.")
+        t.status = "RESOLVED"
+        t.resolved_at = datetime.now(UTC)
+        t.save(update_fields=["status", "resolved_at", "updated_at"])
+        return ActionResult(True, f"Ticket '{t.title}' marked resolved.", str(t.id))
+
+    if action == "nts-leave":
+        lt_id = _split_opt(payload.get("leave_type_id"))
+        sd = _safe_date(payload.get("start_date"), date.today())
+        ed = _safe_date(payload.get("end_date"), sd)
+        reason = str(payload.get("reason") or "").strip()
+        emp = Employee.objects.filter(institution_id=inst_id, user_id=UUID(user_id)).first()
+        if not emp or lt_id in ("", "NONE") or not reason:
+            return ActionResult(False, "Employee profile, leave type, and reason are required.")
+        days = max(1, (ed - sd).days + 1)
+        obj = LeaveRequest.objects.create(
+            institution_id=inst_id,
+            employee=emp,
+            leave_type_id=lt_id,
+            start_date=sd,
+            end_date=ed,
+            days_count=days,
+            reason=reason,
+            status="PENDING",
+        )
+        return ActionResult(True, f"Leave request submitted ({days} days).", str(obj.id))
+
+    return ActionResult(False, f"Unsupported staff action: {action}")
+
+
+# ============================================================================
+# PARENT PORTAL (8 modules)
+# ============================================================================
+
+
+def _resolve_ward(inst_id: UUID, user_id: str) -> StudentRecord | None:
+    u = User.objects.filter(id=user_id).first()
+    if u:
+        g = (
+            StudentGuardian.objects.select_related("student")
+            .filter(institution_id=inst_id, email__iexact=u.email)
+            .first()
+        )
+        if g:
+            return g.student
+    return StudentRecord.objects.filter(institution_id=inst_id, user__isnull=False).first()
+
+
+def parent_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/parent?section={sec}"
+    ward = _resolve_ward(inst_id, user_id)
+    ward_uid = ward.user_id if ward else None
+
+    if sec == "ward-profile":
+        if not ward:
+            return {
+                "page_title": "Ward Profile",
+                "subtitle": "No student ward linked yet.",
+                "sections": [],
+            }
+        prog = Programme.objects.filter(id=ward.programme_id).first() if ward.programme_id else None
+        dept = (
+            Department.objects.filter(id=ward.department_id).first() if ward.department_id else None
+        )
+        guards = list(StudentGuardian.objects.filter(institution_id=inst_id, student=ward))
+        return {
+            "page_title": "Ward Profile",
+            "subtitle": f"Registered ward details for {ward.full_name}",
+            "sections": [
+                table_spec(
+                    "Student Record",
+                    ["Roll #", "Admission #", "Programme", "Department", "Semester", "Status"],
+                    [
+                        [
+                            ward.roll_number or "-",
+                            ward.admission_number,
+                            prog.name if prog else "-",
+                            dept.name if dept else "-",
+                            f"Sem {ward.current_semester}",
+                            ward.status,
+                        ]
+                    ],
+                ),
+                table_spec(
+                    "Registered Guardians",
+                    ["Name", "Relation", "Phone", "Email", "Primary"],
+                    [
+                        [g.name, g.relation, g.phone, g.email, "Yes" if g.is_primary else "No"]
+                        for g in guards
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "attendance":
+        logs = (
+            list(
+                StudentAttendance.objects.select_related("class_session").filter(
+                    institution_id=inst_id, student_user_id=ward_uid
+                )[:50]
+            )
+            if ward_uid
+            else []
+        )
+        pres = sum(1 for log in logs if log.status == "PRESENT")
+        pct = f"{(pres * 100 / len(logs)):.1f}%" if logs else "0%"
+        rows = [
+            [
+                fmt_date(log.class_session.session_date) if log.class_session else "-",
+                log.class_session.topic if log.class_session else "-",
+                log.status,
+            ]
+            for log in logs
+        ]
+        return {
+            "page_title": "Ward Attendance",
+            "subtitle": f"Overall attendance: {pct} ({pres}/{len(logs)} sessions)",
+            "sections": [table_spec("Session Attendance Log", ["Date", "Topic", "Status"], rows)],
+        }
+
+    if sec == "results":
+        res = (
+            list(
+                StudentSemesterResult.objects.select_related("exam_session").filter(
+                    institution_id=inst_id, student_user_id=ward_uid
+                )
+            )
+            if ward_uid
+            else []
+        )
+        rows = [
+            [
+                r.exam_session.code if r.exam_session else "-",
+                r.exam_session.name if r.exam_session else "-",
+                f"{r.earned_credits}/{r.total_credits}",
+                str(r.sgpa),
+                str(r.cgpa),
+                r.result_status,
+            ]
+            for r in res
+        ]
+        return {
+            "page_title": "Ward Exam Results",
+            "subtitle": "Published semester GPA and credit status.",
+            "sections": [
+                table_spec(
+                    "Semester Results",
+                    ["Session", "Exam Name", "Credits", "SGPA", "CGPA", "Result"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "fees":
+        invs = (
+            list(
+                FeeInvoice.objects.select_related("fee_structure").filter(
+                    institution_id=inst_id, student_user_id=ward_uid
+                )
+            )
+            if ward_uid
+            else []
+        )
+        rows = [
+            [
+                i.invoice_number,
+                i.fee_structure.name if i.fee_structure else "-",
+                fmt_money(i.total_amount),
+                fmt_money(i.paid_amount),
+                fmt_date(i.due_date),
+                i.status,
+            ]
+            for i in invs
+        ]
+        return {
+            "page_title": "Ward Fee Dues & Payments",
+            "subtitle": "Tuition fee invoices and payment status.",
+            "sections": [
+                table_spec(
+                    "Fee Invoices",
+                    ["Invoice #", "Description", "Total", "Paid", "Due Date", "Status"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "transport":
+        passes = (
+            list(
+                TransportPass.objects.select_related("route").filter(
+                    institution_id=inst_id, student_user_id=ward_uid
+                )
+            )
+            if ward_uid
+            else []
+        )
+        rows = [
+            [
+                p.route.route_code if p.route else "-",
+                p.route.name if p.route else "-",
+                p.route.vehicle_number if p.route else "-",
+                fmt_date(p.valid_until),
+                p.status,
+            ]
+            for p in passes
+        ]
+        return {
+            "page_title": "Ward Transport Status",
+            "subtitle": "Assigned bus route and active transport pass.",
+            "sections": [
+                table_spec(
+                    "Transport Passes",
+                    ["Route Code", "Route Name", "Vehicle #", "Valid Until", "Status"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "hostel":
+        allocs = (
+            list(
+                HostelAllocation.objects.select_related("room").filter(
+                    institution_id=inst_id, student_user_id=ward_uid
+                )
+            )
+            if ward_uid
+            else []
+        )
+        rows = [
+            [
+                a.room.hostel_name if a.room else "-",
+                a.room.room_number if a.room else "-",
+                fmt_date(a.allocated_at),
+                fmt_date(a.vacated_at),
+                a.status,
+            ]
+            for a in allocs
+        ]
+        return {
+            "page_title": "Ward Hostel Status",
+            "subtitle": "Current campus residence block and room allocation.",
+            "sections": [
+                table_spec(
+                    "Hostel Allocations",
+                    ["Hostel", "Room #", "Allocated On", "Vacated", "Status"],
+                    rows,
+                )
+            ],
+        }
+
+    if sec == "enquiries":
+        tix = list(
+            GrievanceTicket.objects.filter(
+                institution_id=inst_id, submitted_by_user_id=UUID(user_id)
+            ).order_by("-created_at")
+        )
+        rows = [
+            [
+                t.ticket_number,
+                t.category,
+                t.subject,
+                fmt_date(t.created_at),
+                t.status,
+                t.resolution_notes or "-",
+            ]
+            for t in tix
+        ]
+        return {
+            "page_title": "Parent Enquiries & Support",
+            "subtitle": "Raise academic, fee, or transport queries directly to administration.",
+            "sections": [
+                table_spec(
+                    "My Submitted Enquiries",
+                    ["Ticket #", "Category", "Subject", "Date", "Status", "Reply"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Submit Parent Enquiry",
+                    "par-enquiry",
+                    url,
+                    [
+                        {
+                            "name": "category",
+                            "label": "Category",
+                            "type": "select",
+                            "required": True,
+                            "options": ["ACADEMIC", "FEES", "HOSTEL", "TRANSPORT", "OTHER"],
+                        },
+                        {"name": "subject", "label": "Subject", "type": "text", "required": True},
+                        {
+                            "name": "description",
+                            "label": "Details",
+                            "type": "textarea",
+                            "required": True,
+                        },
+                    ],
+                    "Send Enquiry",
+                )
+            ],
+        }
+
+    # overview
+    att = (
+        StudentAttendance.objects.filter(institution_id=inst_id, student_user_id=ward_uid)
+        if ward_uid
+        else StudentAttendance.objects.none()
+    )
+    tot = att.count()
+    pres = att.filter(status="PRESENT").count()
+    acct = (
+        StudentFeeAccount.objects.filter(institution_id=inst_id, student_user_id=ward_uid).first()
+        if ward_uid
+        else None
+    )
+    latest_res = (
+        StudentSemesterResult.objects.filter(institution_id=inst_id, student_user_id=ward_uid)
+        .order_by("-published_at")
+        .first()
+        if ward_uid
+        else None
+    )
+    return {
+        "page_title": "Parent Portal",
+        "subtitle": f"Ward: {ward.full_name} ({ward.roll_number or ward.admission_number})"
+        if ward
+        else "No ward linked",
+        "kpis": [
+            {
+                "label": "Attendance",
+                "value": f"{(pres * 100 / tot):.1f}%" if tot else "N/A",
+                "sub": f"{pres}/{tot} sessions",
+            },
+            {
+                "label": "Latest CGPA",
+                "value": str(latest_res.cgpa) if latest_res else "N/A",
+                "sub": f"Sem {ward.current_semester}" if ward else "-",
+            },
+            {
+                "label": "Fee Balance Due",
+                "value": fmt_money(acct.balance_due) if acct else "₹0.00",
+                "sub": "Student fee ledger",
+            },
+            {
+                "label": "Open Enquiries",
+                "value": str(
+                    GrievanceTicket.objects.filter(
+                        institution_id=inst_id, submitted_by_user_id=UUID(user_id)
+                    )
+                    .exclude(status="RESOLVED")
+                    .count()
+                ),
+                "sub": "Parent helpdesk",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Recent Attendance",
+                ["Topic", "Date", "Status"],
+                [
+                    [
+                        log.class_session.topic if log.class_session else "-",
+                        fmt_date(log.class_session.session_date) if log.class_session else "-",
+                        log.status,
+                    ]
+                    for log in att.select_related("class_session")[:6]
+                ],
+            ),
+        ],
+    }
+
+
+def parent_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "par-enquiry":
+        subj = str(payload.get("subject") or "").strip()
+        desc = str(payload.get("description") or "").strip()
+        if not subj or not desc:
+            return ActionResult(False, "Subject and details are required.")
+        cnt = GrievanceTicket.objects.filter(institution_id=inst_id).count() + 1
+        obj = GrievanceTicket.objects.create(
+            institution_id=inst_id,
+            ticket_number=f"PAR-{cnt:04d}",
+            submitted_by_user_id=UUID(user_id),
+            category=str(payload.get("category") or "ACADEMIC"),
+            subject=subj,
+            description=desc,
+            status="OPEN",
+        )
+        return ActionResult(True, f"Enquiry {obj.ticket_number} submitted.", str(obj.id))
+    return ActionResult(False, f"Unsupported parent action: {action}")
+
+
+# ============================================================================
+# SUPER ADMIN PORTAL (8 modules)
+# ============================================================================
+
+
+def super_admin_section(inst_id: UUID, user_id: str, sec: str) -> dict[str, Any]:
+    url = f"/super-admin?section={sec}"
+    inst = Institution.objects.filter(id=inst_id).first()
+    depts = list(
+        Department.objects.select_related("head_user")
+        .filter(institution_id=inst_id)
+        .order_by("code")
+    )
+    roles = list(Role.objects.filter(institution_id=inst_id))
+    names = user_name_map(inst_id)
+
+    if sec == "institution":
+        return {
+            "page_title": "Institution Profile & Settings",
+            "subtitle": "Tenant configuration, timezone, DPDP compliance, and active status.",
+            "sections": [
+                table_spec(
+                    "Tenant Profile",
+                    [
+                        "Code",
+                        "Institution Name",
+                        "Timezone",
+                        "DPO Email",
+                        "Retention (Days)",
+                        "Status",
+                    ],
+                    [
+                        [
+                            inst.code,
+                            inst.name,
+                            inst.timezone,
+                            inst.dpdp_dpo_email,
+                            str(inst.data_retention_days),
+                            inst.status,
+                        ]
+                    ]
+                    if inst
+                    else [],
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Update Institution Profile",
+                    "sa-inst",
+                    url,
+                    [
+                        {
+                            "name": "name",
+                            "label": "Institution Name",
+                            "type": "text",
+                            "required": True,
+                            "default": inst.name if inst else "",
+                        },
+                        {
+                            "name": "timezone",
+                            "label": "Timezone",
+                            "type": "text",
+                            "required": True,
+                            "default": inst.timezone if inst else "Asia/Kolkata",
+                        },
+                        {
+                            "name": "dpdp_dpo_email",
+                            "label": "DPDP DPO Email",
+                            "type": "email",
+                            "required": True,
+                            "default": inst.dpdp_dpo_email if inst else "",
+                        },
+                    ],
+                    "Save Settings",
+                )
+            ],
+        }
+
+    if sec == "departments":
+        rows = [
+            [
+                d.code,
+                d.name,
+                d.department_type,
+                d.head_user.full_name if d.head_user else "Unassigned",
+                "Active" if d.is_active else "Inactive",
+            ]
+            for d in depts
+        ]
+        return {
+            "page_title": "Departments Registry",
+            "subtitle": "Academic and administrative departments across the institution.",
+            "sections": [
+                table_spec("Departments", ["Code", "Name", "Type", "Head", "Status"], rows)
+            ],
+            "forms": [
+                form_spec(
+                    "Create Department",
+                    "sa-dept",
+                    url,
+                    [
+                        {
+                            "name": "code",
+                            "label": "Department Code",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "MECH",
+                        },
+                        {
+                            "name": "name",
+                            "label": "Department Name",
+                            "type": "text",
+                            "required": True,
+                            "placeholder": "Mechanical Engineering",
+                        },
+                    ],
+                    "Create Department",
+                )
+            ],
+        }
+
+    if sec == "staff":
+        emps = list(
+            Employee.objects.select_related("department")
+            .filter(institution_id=inst_id)
+            .order_by("employee_code")[:60]
+        )
+        rows = [
+            [
+                e.employee_code,
+                e.full_name,
+                e.email,
+                e.department.code if e.department else "-",
+                e.designation,
+                e.status,
+            ]
+            for e in emps
+        ]
+        dept_opts = [f"{d.id}|{d.code} — {d.name}" for d in depts]
+        role_opts = [f"{r.code}|{r.name}" for r in roles]
+        return {
+            "page_title": "Staff Directory & Accounts",
+            "subtitle": "Manage faculty and staff portal accounts and department assignments.",
+            "sections": [
+                table_spec(
+                    "Staff Accounts",
+                    ["Emp Code", "Name", "Email", "Dept", "Designation", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Provision Staff Account",
+                    "sa-staff",
+                    url,
+                    [
+                        {
+                            "name": "email",
+                            "label": "Official Email",
+                            "type": "email",
+                            "required": True,
+                        },
+                        {"name": "name", "label": "Full Name", "type": "text", "required": True},
+                        {
+                            "name": "department_id",
+                            "label": "Department",
+                            "type": "select",
+                            "required": True,
+                            "options": dept_opts or ["NONE|No dept"],
+                        },
+                        {
+                            "name": "role",
+                            "label": "Portal Role",
+                            "type": "select",
+                            "required": True,
+                            "options": role_opts or ["FACULTY|Faculty", "HOD|HOD"],
+                        },
+                    ],
+                    "Create Staff Account",
+                )
+            ],
+        }
+
+    if sec == "students":
+        studs = list(
+            StudentRecord.objects.filter(institution_id=inst_id).order_by("roll_number")[:60]
+        )
+        dmap = {str(d.id): d for d in depts}
+        rows = [
+            [
+                s.roll_number or s.admission_number,
+                s.full_name,
+                s.email,
+                dmap[str(s.department_id)].code
+                if s.department_id and str(s.department_id) in dmap
+                else "-",
+                f"Sem {s.current_semester}",
+                s.status,
+            ]
+            for s in studs
+        ]
+        dept_opts = [f"{d.id}|{d.code} — {d.name}" for d in depts]
+        return {
+            "page_title": "Student Accounts",
+            "subtitle": "Provision student portal credentials and roll numbers.",
+            "sections": [
+                table_spec(
+                    "Student Accounts",
+                    ["Roll #", "Full Name", "Email", "Department", "Semester", "Status"],
+                    rows,
+                )
+            ],
+            "forms": [
+                form_spec(
+                    "Create Student Account",
+                    "sa-student",
+                    url,
+                    [
+                        {
+                            "name": "email",
+                            "label": "Official Email",
+                            "type": "email",
+                            "required": True,
+                        },
+                        {"name": "name", "label": "Full Name", "type": "text", "required": True},
+                        {
+                            "name": "department_id",
+                            "label": "Department",
+                            "type": "select",
+                            "required": True,
+                            "options": dept_opts or ["NONE|No dept"],
+                        },
+                    ],
+                    "Provision Student",
+                )
+            ],
+        }
+
+    if sec == "rbac":
+        ras = list(
+            UserRoleAssignment.objects.select_related("user", "role", "department").filter(
+                institution_id=inst_id, is_active=True
+            )[:60]
+        )
+        r_rows = [
+            [
+                r.code,
+                r.name,
+                "System" if r.is_system_role else "Custom",
+                "Active" if r.is_active else "Inactive",
+            ]
+            for r in roles
+        ]
+        u_rows = [
+            [
+                ra.user.full_name or ra.user.email,
+                ra.user.email,
+                ra.role.code,
+                ra.department.code if ra.department else "All",
+            ]
+            for ra in ras
+        ]
+        return {
+            "page_title": "Roles & RBAC Permissions",
+            "subtitle": "Institution role definitions and active user-role assignments.",
+            "sections": [
+                table_spec("Defined Roles", ["Code", "Name", "Type", "Status"], r_rows),
+                table_spec(
+                    "User Role Assignments", ["User", "Email", "Role", "Scope Dept"], u_rows
+                ),
+            ],
+        }
+
+    if sec == "workflows":
+        wfs = list(ApprovalWorkflow.objects.filter(institution_id=inst_id))
+        apvs = list(
+            ApprovalRequest.objects.filter(institution_id=inst_id).order_by("-created_at")[:40]
+        )
+        return {
+            "page_title": "Approval Workflows",
+            "subtitle": "Configured multi-step institutional workflows and request queue.",
+            "sections": [
+                table_spec(
+                    "Workflow Definitions",
+                    ["Code", "Name", "Entity Type", "Active"],
+                    [[w.code, w.name, w.entity_type, "Yes" if w.is_active else "No"] for w in wfs],
+                ),
+                table_spec(
+                    "Recent Requests",
+                    ["Ref", "Title", "Requested By", "Date", "Status"],
+                    [
+                        [
+                            str(a.id)[:8],
+                            a.title,
+                            names.get(str(a.requested_by_id), "-"),
+                            fmt_date(a.created_at),
+                            a.status,
+                        ]
+                        for a in apvs
+                    ],
+                ),
+            ],
+        }
+
+    if sec == "audit":
+        logs = list(AuditLog.objects.filter(institution_id=inst_id).order_by("-created_at")[:60])
+        rows = [
+            [
+                fmt_date(log.created_at),
+                log.actor_email or "-",
+                log.action,
+                log.resource_type,
+                log.resource_id or "-",
+                log.ip_address or "-",
+            ]
+            for log in logs
+        ]
+        return {
+            "page_title": "Audit Logs",
+            "subtitle": "Immutable compliance and security audit trail.",
+            "sections": [
+                table_spec(
+                    "Security & Data Audit Logs",
+                    ["Date", "Actor", "Action", "Resource", "Target ID", "IP"],
+                    rows,
+                )
+            ],
+        }
+
+    # overview
+    return {
+        "page_title": "Super Admin Dashboard",
+        "subtitle": f"Institution: {inst.name if inst else 'Default Tenant'}",
+        "kpis": [
+            {"label": "Departments", "value": str(len(depts)), "sub": "Academic & ops"},
+            {
+                "label": "Active Users",
+                "value": str(User.objects.filter(institution_id=inst_id, is_active=True).count()),
+                "sub": f"{len(roles)} RBAC roles",
+            },
+            {
+                "label": "Students",
+                "value": str(StudentRecord.objects.filter(institution_id=inst_id).count()),
+                "sub": "Active records",
+            },
+            {
+                "label": "Audit Events",
+                "value": str(AuditLog.objects.filter(institution_id=inst_id).count()),
+                "sub": "Recorded logs",
+            },
+        ],
+        "sections": [
+            table_spec(
+                "Recent Audit Events",
+                ["Date", "Actor", "Action", "Resource"],
+                [
+                    [
+                        fmt_date(log.created_at),
+                        log.actor_email or "-",
+                        log.action,
+                        log.resource_type,
+                    ]
+                    for log in AuditLog.objects.filter(institution_id=inst_id).order_by(
+                        "-created_at"
+                    )[:8]
+                ],
+            ),
+        ],
+    }
+
+
+def super_admin_action(
+    inst_id: UUID, user_id: str, action: str, payload: dict[str, Any]
+) -> ActionResult:
+    if action == "sa-inst":
+        inst = Institution.objects.filter(id=inst_id).first()
+        name = str(payload.get("name") or "").strip()
+        if not inst or not name:
+            return ActionResult(False, "Institution name is required.")
+        inst.name = name
+        inst.timezone = str(payload.get("timezone") or inst.timezone).strip()
+        inst.dpdp_dpo_email = str(payload.get("dpdp_dpo_email") or inst.dpdp_dpo_email).strip()
+        inst.save(update_fields=["name", "timezone", "dpdp_dpo_email", "updated_at"])
+        return ActionResult(True, "Institution settings saved.", str(inst.id))
+
+    if action == "sa-dept":
+        code = str(payload.get("code") or "").strip().upper()
+        name = str(payload.get("name") or "").strip()
+        if not code or not name:
+            return ActionResult(False, "Department code and name are required.")
+        if Department.objects.filter(institution_id=inst_id, code=code).exists():
+            return ActionResult(False, f"Department {code} already exists.")
+        obj = Department.objects.create(
+            institution_id=inst_id, code=code, name=name, is_active=True
+        )
+        return ActionResult(True, f"Department {code} created.", str(obj.id))
+
+    if action in ("sa-staff", "sa-student"):
+        email = str(payload.get("email") or "").strip().lower()
+        name = str(payload.get("name") or "").strip()
+        dept_id = _split_opt(payload.get("department_id")) or None
+        if "@" not in email or not name:
+            return ActionResult(False, "Valid email and full name are required.")
+        if User.objects.filter(institution_id=inst_id, email__iexact=email).exists():
+            return ActionResult(False, f"Account {email} already exists.")
+        with transaction.atomic():
+            u = User(institution_id=inst_id, email=email, full_name=name, is_active=True)
+            u.set_password("Welcome@2026")
+            u.save()
+            if action == "sa-student":
+                prog, _, _ = default_programme_and_year(inst_id)
+                cnt = StudentRecord.objects.filter(institution_id=inst_id).count() + 1
+                StudentRecord.objects.create(
+                    institution_id=inst_id,
+                    user=u,
+                    admission_number=f"ADM{cnt:04d}",
+                    roll_number=f"26CS{cnt:03d}",
+                    full_name=name,
+                    email=email,
+                    programme_id=prog.id if prog else None,
+                    department_id=dept_id,
+                    admission_year=date.today().year,
+                    current_semester=1,
+                    status="ACTIVE",
+                )
+                rcode = "STUDENT"
+            else:
+                rcode = _split_opt(payload.get("role")) or "FACULTY"
+                cnt = Employee.objects.filter(institution_id=inst_id).count() + 1
+                Employee.objects.create(
+                    institution_id=inst_id,
+                    user=u,
+                    employee_code=f"EMP-{cnt:04d}",
+                    full_name=name,
+                    email=email,
+                    department_id=dept_id,
+                    designation=rcode.replace("_", " ").title(),
+                    date_of_joining=date.today(),
+                    status="ACTIVE",
+                )
+            role_obj = Role.objects.filter(institution_id=inst_id, code=rcode).first()
+            if role_obj:
+                UserRoleAssignment.objects.get_or_create(
+                    institution_id=inst_id,
+                    user=u,
+                    role=role_obj,
+                    defaults={"department_id": dept_id, "is_active": True},
+                )
+        return ActionResult(True, f"Account {email} created.", str(u.id))
+
+    return ActionResult(False, f"Unsupported super admin action: {action}")

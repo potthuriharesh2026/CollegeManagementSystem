@@ -1,4 +1,4 @@
-{% extends "web/components/dashboard_shell.html" %}
+{% extends "components/dashboard_shell.html" %}
 
 {% block content %}
 <div class="{% if active_section == 'overview' %}cms-welcome-card{% else %}cms-page-head{% endif %}">
@@ -21,7 +21,7 @@
 </nav>
 {% endif %}
 
-{% include "web/components/_kpi_grid.html" %}
+{% include "components/_kpi_grid.html" %}
 
 {% if custom_cards %}
 <div class="grid-2">
@@ -98,10 +98,10 @@
 {% endif %}
 
 {% for section in sections %}
-  {% include "web/components/_table.html" with section=section %}
+  {% include "components/_table.html" with section=section %}
 {% endfor %}
 
 {% for form in forms %}
-  {% include "web/components/_action_form.html" with form=form %}
+  {% include "components/_action_form.html" with form=form %}
 {% endfor %}
 {% endblock %}

@@ -1,4 +1,4 @@
-{% extends "web/base.html" %}
+{% extends "base.html" %}
 
 {% block title %}{{ page_title|default:"Dashboard" }} — College Management System{% endblock %}
 
@@ -47,42 +47,6 @@
           {% endfor %}
         </div>
       </div>
-
-      <div>
-        <div class="cms-nav-group-btn" style="cursor:default;">
-          <span>Shared</span>
-        </div>
-        <div class="cms-nav-items">
-          <a
-            href="/workflows"
-            class="cms-nav-item {% if active_section == 'workflows' %}active{% endif %}"
-            {% if active_section == 'workflows' %}aria-current="page"{% endif %}
-          >
-            <span class="cms-nav-dot" aria-hidden="true"></span>
-            <span class="cms-nav-label">Institutional Workflows</span>
-          </a>
-        </div>
-      </div>
-
-      {% if v1_modules %}
-      <div>
-        <div class="cms-nav-group-btn" style="cursor:default;">
-          <span>Core Modules (v1)</span>
-        </div>
-        <div class="cms-nav-items">
-          {% for mod in v1_modules %}
-          <a
-            href="/modules/{{ mod.slug }}"
-            class="cms-nav-item {% if active_module == mod.slug %}active{% endif %}"
-            {% if active_module == mod.slug %}aria-current="page"{% endif %}
-          >
-            <span class="cms-nav-dot" aria-hidden="true"></span>
-            <span class="cms-nav-label">{{ mod.title }}</span>
-          </a>
-          {% endfor %}
-        </div>
-      </div>
-      {% endif %}
     </nav>
 
     <div class="cms-sidebar-footer">
@@ -151,7 +115,6 @@
               <div style="font-size:11.5px;color:var(--color-text-secondary);">{{ user.email }}</div>
             </div>
             <a href="{{ base_url }}?section=overview" class="cms-dropdown-item" role="menuitem">Dashboard Overview</a>
-            <a href="/workflows" class="cms-dropdown-item" role="menuitem">Institutional Workflows</a>
             <form method="post" action="/logout">
               {% csrf_token %}
               <button type="submit" class="cms-dropdown-item danger" role="menuitem">Sign out</button>

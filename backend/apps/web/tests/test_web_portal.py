@@ -317,9 +317,9 @@ def test_every_sidebar_section_across_all_12_roles() -> None:
             for item in ROLE_MENUS[acc.role]:
                 r = client.get(f"{base_path}?section={item.slug}")
                 assert r.status_code == 200, f"Failed: {acc.role} / {item.slug}"
-                assert "Select a module from the sidebar." not in r.text, (
-                    f"Fallback placeholder hit for {acc.role} / {item.slug}"
-                )
+                assert (
+                    "Select a module from the sidebar." not in r.text
+                ), f"Fallback placeholder hit for {acc.role} / {item.slug}"
 
 
 def test_role_actions_workflows_and_v1_module_create() -> None:
@@ -401,6 +401,20 @@ def test_role_actions_workflows_and_v1_module_create() -> None:
         )
         assert r_mod.status_code == 200
         assert "Quarterly Audit Check" in r_mod.text
+
+
+def test_strict_12_portal_isolation_and_foreign_section_404() -> None:
+    """Verify no shared/cross-role modules leak and foreign sections return 404."""
+    with TestClient(api) as client:
+        for account in DEMO_ACCOUNTS:
+            path = ROLE_ROUTES[account.role]
+            assert _login(client, account.email, account.password).status_code == 302
+            resp = client.get(path, follow_redirects=False)
+            assert resp.status_code == 200
+            assert 'href="/workflows"' not in resp.text
+            assert 'href="/modules/' not in resp.text
+            bad_sec = client.get(f"{path}?section=nonexistent-cross-module", follow_redirects=False)
+            assert bad_sec.status_code == 404
 
 
 # Ensure module exits cleanly when run directly

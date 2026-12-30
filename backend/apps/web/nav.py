@@ -1,4 +1,4 @@
-"""Role routes, labels, navigation menus, and generic v1 module catalog."""
+"""Role routes, labels, per-portal template directories, and isolated portal menus."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ class NavItem(msgspec.Struct, frozen=True):
 
 
 class ModuleSpec(msgspec.Struct, frozen=True):
-    """Generic /api/v1 module workspace metadata ported from v1Modules.ts."""
+    """Generic /api/v1 module workspace metadata."""
 
     slug: str
     title: str
@@ -38,6 +38,21 @@ ROLE_ROUTES: dict[str, str] = {
     "non_teaching_staff": "/non-teaching",
     "exam_controller": "/exam-controller",
     "accountant": "/accountant",
+}
+
+ROLE_TEMPLATE_DIRS: dict[str, str] = {
+    "student": "student",
+    "faculty": "faculty",
+    "hod": "hod",
+    "academic_admin": "academic_admin",
+    "exam_controller": "exam_controller",
+    "accountant": "accountant",
+    "principal": "principal",
+    "naac": "naac",
+    "library": "library",
+    "non_teaching_staff": "non_teaching",
+    "parent": "parent",
+    "super_admin": "super_admin",
 }
 
 ROLE_LABELS: dict[str, str] = {
@@ -89,8 +104,9 @@ FACULTY_NAV: tuple[NavItem, ...] = (
     NavItem("assignments", "Assignments & Evaluation", "clipboard"),
     NavItem("materials", "Study Materials & Quizzes", "file-text"),
     NavItem("marks", "Internal Marks", "bar-chart"),
+    NavItem("mentoring", "Student Mentoring", "users"),
     NavItem("research", "Research & Publications", "award"),
-    NavItem("naac", "NAAC Evidence", "shield"),
+    NavItem("naac", "NAAC Contributions", "shield"),
     NavItem("leaves", "Leave Requests", "clock"),
     NavItem("notifications", "Notifications", "bell"),
 )
@@ -98,12 +114,15 @@ FACULTY_NAV: tuple[NavItem, ...] = (
 HOD_NAV: tuple[NavItem, ...] = (
     NavItem("overview", "Overview", "home"),
     NavItem("faculty", "Department Faculty", "users"),
+    NavItem("students", "Department Students", "graduation-cap"),
     NavItem("academics", "Curriculum & Allocation", "book"),
+    NavItem("timetable", "Department Timetable", "calendar"),
     NavItem("attendance", "Attendance Monitoring", "check-circle"),
     NavItem("results", "Results Review", "bar-chart"),
     NavItem("approvals", "Approvals & Leaves", "clipboard"),
+    NavItem("mentoring", "Mentoring Overview", "users"),
     NavItem("naac", "NAAC Verification", "shield"),
-    NavItem("resources", "Department Resources", "building"),
+    NavItem("resources", "Labs, Inventory & Facilities", "building"),
     NavItem("notices", "Department Notices", "bell"),
 )
 
@@ -113,53 +132,74 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
     "hod": HOD_NAV,
     "academic_admin": (
         NavItem("overview", "Overview", "home"),
+        NavItem("academic-years", "Academic Years", "calendar"),
         NavItem("courses", "Courses & Branches", "book"),
+        NavItem("regulations", "Regulations", "shield"),
+        NavItem("semesters", "Semesters", "clock"),
         NavItem("subjects", "Subjects", "file-text"),
-        NavItem("batches", "Batch Management", "users"),
+        NavItem("curriculum", "Curriculum Mapping", "book-open"),
+        NavItem("electives", "Elective Groups", "grid"),
+        NavItem("enrollments", "Student Enrollments", "users"),
+        NavItem("student-mapping", "Student Academic Mapping", "user"),
         NavItem("allocations", "Faculty Allocations", "clipboard"),
+        NavItem("batches", "Sections & Batches", "users"),
+        NavItem("calendar", "Academic Calendar", "calendar"),
         NavItem("timetable", "Master Timetable", "calendar"),
+        NavItem("progression", "Semester Progression", "award"),
+        NavItem("requests", "Academic Requests", "message-square"),
         NavItem("notices", "Academic Notices", "bell"),
     ),
     "accountant": (
         NavItem("overview", "Overview", "home"),
         NavItem("fee-structure", "Fee Structure", "credit-card"),
+        NavItem("student-fees", "Student Fee Accounts", "users"),
         NavItem("payments", "Payment Verification", "check-circle"),
         NavItem("reversals", "Payment Reversals", "clock"),
+        NavItem("concessions", "Concessions & Refunds", "file"),
         NavItem("expenses", "Institutional Expenses", "bar-chart"),
+        NavItem("budgets", "Department Budgets", "building"),
         NavItem("payroll", "Staff Payroll", "briefcase"),
     ),
     "exam_controller": (
         NavItem("overview", "Overview", "home"),
         NavItem("registration", "Registration Window", "calendar"),
         NavItem("exams", "Exam Sessions", "clipboard"),
+        NavItem("eligibility", "Student Eligibility", "check-circle"),
         NavItem("hall-tickets", "Hall Tickets", "file"),
         NavItem("seating", "Seating Arrangement", "grid"),
         NavItem("duties", "Invigilation Duties", "users"),
+        NavItem("marks", "Marks Moderation", "bar-chart"),
+        NavItem("results", "Results Processing", "award"),
+        NavItem("revaluation", "Revaluation & Recounting", "message-square"),
         NavItem("incidents", "Incidents & Malpractice", "shield"),
-        NavItem("results", "Results Processing", "bar-chart"),
     ),
     "library": (
         NavItem("overview", "Overview", "home"),
         NavItem("catalogue", "Book Catalogue", "book-open"),
         NavItem("circulation", "Issue / Return", "clipboard"),
+        NavItem("reservations", "Book Reservations", "calendar"),
         NavItem("fines", "Library Fines", "credit-card"),
         NavItem("no-dues", "No-Dues Clearance", "check-circle"),
     ),
     "naac": (
         NavItem("overview", "Overview", "home"),
         NavItem("cycles", "Accreditation Cycles", "calendar"),
+        NavItem("criteria", "Criteria & Metrics", "bar-chart"),
         NavItem("evidence", "Evidence Vault", "shield"),
-        NavItem("reports", "IQAC Audit Reports", "bar-chart"),
+        NavItem("reports", "IQAC Audit Reports", "file-text"),
     ),
     "non_teaching_staff": (
         NavItem("overview", "Overview", "home"),
+        NavItem("tasks", "Assigned Tasks", "clipboard"),
         NavItem("transport", "Transport Operations", "bus"),
         NavItem("hostel", "Hostel Operations", "building"),
-        NavItem("maintenance", "Maintenance Tickets", "clipboard"),
+        NavItem("maintenance", "Maintenance Tickets", "settings"),
         NavItem("reports", "Work Reports", "file-text"),
+        NavItem("leaves", "Leave Requests", "clock"),
     ),
     "parent": (
         NavItem("overview", "Overview", "home"),
+        NavItem("ward-profile", "Ward Profile", "user"),
         NavItem("attendance", "Child Attendance", "check-circle"),
         NavItem("results", "Results & Progress", "bar-chart"),
         NavItem("fees", "Fee Status", "credit-card"),
@@ -171,6 +211,8 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("overview", "Overview", "home"),
         NavItem("approvals", "Executive Approvals", "check-circle"),
         NavItem("results", "Result Publication", "award"),
+        NavItem("departments", "Departments Overview", "building"),
+        NavItem("accreditation", "Accreditation Summary", "shield"),
         NavItem("circulars", "Institutional Circulars", "bell"),
         NavItem("analytics", "Institutional Analytics", "bar-chart"),
     ),
@@ -180,7 +222,9 @@ ROLE_MENUS: dict[str, tuple[NavItem, ...]] = {
         NavItem("departments", "Departments", "grid"),
         NavItem("staff", "Staff Accounts", "users"),
         NavItem("students", "Student Accounts", "graduation-cap"),
-        NavItem("rbac", "Roles & Audit", "shield"),
+        NavItem("rbac", "Roles & Permissions", "shield"),
+        NavItem("workflows", "Approval Workflows", "clipboard"),
+        NavItem("audit", "Audit Logs", "file-text"),
     ),
 }
 
@@ -315,6 +359,19 @@ def dashboard_path_for_role(role: str | None) -> str:
     if not role:
         return "/login"
     return ROLE_ROUTES.get(role, "/login")
+
+
+def portal_template_for_role(role: str | None) -> str:
+    """Return the dedicated portal template path for a role."""
+    folder = ROLE_TEMPLATE_DIRS.get(role or "", "")
+    if folder:
+        return f"portals/{folder}/dashboard.html"
+    return "dashboard/section.html"
+
+
+def allowed_section_slugs(role: str) -> frozenset[str]:
+    """Return the set of sidebar section slugs owned exclusively by `role`."""
+    return frozenset(item.slug for item in ROLE_MENUS.get(role, ()))
 
 
 def role_label(role: str) -> str:

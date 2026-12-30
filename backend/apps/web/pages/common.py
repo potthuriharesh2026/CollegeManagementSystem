@@ -1,4 +1,4 @@
-"""Shared context builder and security header helper for web pages."""
+"""Shared context builder, section isolation guard, and security headers for web pages."""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ from django.conf import settings
 from django_bolt.shortcuts import render
 
 from apps.web.auth import WebUser
-from apps.web.nav import ROLE_MENUS, dashboard_path_for_role, modules_for_role, role_label
+from apps.web.nav import (
+    ROLE_MENUS,
+    allowed_section_slugs,
+    dashboard_path_for_role,
+    portal_template_for_role,
+    role_label,
+)
 
 
 def parse_form_payload(request: Any) -> dict[str, str]:
@@ -38,11 +44,32 @@ def apply_security_headers(response: Any) -> Any:
     return response
 
 
+def validate_role_section(request: Any, user: WebUser, section: str) -> tuple[str, Any | None]:
+    """Enforce that `section` belongs strictly to `user.role`'s portal menu."""
+    sec = (section or "overview").strip() or "overview"
+    allowed = allowed_section_slugs(user.role)
+    if sec not in allowed:
+        return sec, apply_security_headers(
+            render(
+                request,
+                "errors/404.html",
+                {
+                    "title": "Module Not Available",
+                    "message": (
+                        f"Section '{sec}' does not belong to the {role_label(user.role)} portal."
+                    ),
+                },
+                status=404,
+            )
+        )
+    return sec, None
+
+
 def render_dashboard(
     request: Any,
     user: WebUser,
     *,
-    template_name: str = "web/dashboard/section.html",
+    template_name: str | None = None,
     active_section: str = "overview",
     active_module: str = "",
     page_title: str = "Dashboard",
@@ -51,13 +78,14 @@ def render_dashboard(
     flash_error: str = "",
     status: int = 200,
 ) -> Any:
-    """Render a dashboard page with unified shell context and security headers."""
+    """Render a portal page strictly scoped to the caller's role."""
+    resolved_tpl = template_name or portal_template_for_role(user.role)
     context: dict[str, Any] = {
         "user": user,
+        "role": user.role,
         "role_label": role_label(user.role),
         "base_url": dashboard_path_for_role(user.role),
         "nav_items": ROLE_MENUS.get(user.role, ()),
-        "v1_modules": modules_for_role(user.role),
         "active_section": active_section,
         "active_module": active_module,
         "page_title": page_title,
@@ -67,4 +95,4 @@ def render_dashboard(
     }
     if data:
         context.update(data)
-    return apply_security_headers(render(request, template_name, context, status=status))
+    return apply_security_headers(render(request, resolved_tpl, context, status=status))
