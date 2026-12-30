@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
@@ -745,29 +744,64 @@ async def naac_verify_evidence(
 @admin_ops_router.get("/library/dashboard", guards=[AllowAny()])
 async def library_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)]) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+        from apps.campus_ops.models import (
+            LibraryDigitalResource,
+            LibraryFine,
+            LibraryNoDues,
+            LibraryRenewal,
+            LibraryReservation,
+        )
+
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "library", "principal")
         ay_code, _ = current_ay_and_sem(ctx.inst_id)
         with tenant_atomic(ctx.inst_id):
+            policy = library_services.get_policy(ctx.inst_id)
             books = list(LibraryBook.objects.filter(institution_id=ctx.inst_id))
             loans = list(
-                LibraryLoan.objects.select_related("book").filter(institution_id=ctx.inst_id)
+                LibraryLoan.objects.select_related("book", "copy")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("-issued_at")
+            )
+            renewals = list(
+                LibraryRenewal.objects.select_related("loan__book")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("-created_at")[:50]
+            )
+            reservations = list(
+                LibraryReservation.objects.select_related("book")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("queue_position", "created_at")[:50]
+            )
+            fines = list(
+                LibraryFine.objects.select_related("loan__book")
+                .filter(institution_id=ctx.inst_id)
+                .order_by("-assessed_at")[:50]
+            )
+            no_dues = list(
+                LibraryNoDues.objects.filter(institution_id=ctx.inst_id).order_by("-created_at")[
+                    :50
+                ]
+            )
+            digital = list(
+                LibraryDigitalResource.objects.filter(institution_id=ctx.inst_id).order_by("title")[
+                    :50
+                ]
             )
             today = timezone.now().date()
             cat_map: dict[str, dict[str, Any]] = {}
             for b in books:
-                c = cat_map.setdefault(
-                    "General",
-                    {"category": "General", "total": 0, "available": 0},
-                )
+                cat = b.category or "General"
+                c = cat_map.setdefault(cat, {"category": cat, "total": 0, "available": 0})
                 c["total"] += b.total_copies
                 c["available"] += b.available_copies
-            ext = get_portal_ext(ctx.institution)
             return {
                 "ok": True,
                 "profile": {"name": ctx.user.full_name or ctx.user.email},
                 "institution": {"academic_year": ay_code},
                 "kpis": {
+                    "total_titles": len(books),
                     "total_copies": sum(b.total_copies for b in books),
                     "available_copies": sum(b.available_copies for b in books),
                     "issued_books": sum(
@@ -776,11 +810,20 @@ async def library_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)])
                     "active_members": StudentRecord.objects.filter(
                         institution_id=ctx.inst_id
                     ).count(),
-                    "pending_fines": sum(float(ln.fine_amount) for ln in loans),
+                    "pending_fines": sum(float(f.outstanding_amount) for f in fines),
                     "overdue_books": sum(
                         1
                         for ln in loans
                         if ln.status == LibraryLoan.Status.ISSUED and ln.due_date < today
+                    ),
+                    "pending_reservations": sum(
+                        1
+                        for r in reservations
+                        if r.status
+                        in {LibraryReservation.Status.PENDING, LibraryReservation.Status.READY}
+                    ),
+                    "pending_no_dues": sum(
+                        1 for n in no_dues if n.status == LibraryNoDues.Status.PENDING
                     ),
                 },
                 "books": [
@@ -789,9 +832,13 @@ async def library_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)])
                         "isbn": b.isbn,
                         "title": b.title,
                         "author": b.author,
-                        "category": "General",
+                        "publisher": b.publisher,
+                        "edition": b.edition,
+                        "category": b.category or "General",
+                        "shelf_location": b.shelf_location,
                         "available_copies": b.available_copies,
                         "total_copies": b.total_copies,
+                        "is_archived": b.is_archived,
                     }
                     for b in books
                 ],
@@ -799,9 +846,12 @@ async def library_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)])
                     {
                         "id": str(ln.id),
                         "book_id": str(ln.book_id),
+                        "book_title": ln.book.title,
+                        "accession_number": ln.copy.accession_number if ln.copy else "",
                         "member_id": str(ln.borrower_user_id),
                         "due_date": str(ln.due_date),
                         "fine": float(ln.fine_amount),
+                        "status": ln.status,
                         "returned": ln.returned_at is not None,
                     }
                     for ln in loans
@@ -811,14 +861,86 @@ async def library_dashboard(actor: Annotated[AuthActor, Depends(resolve_actor)])
                     {"id": str(s.user_id or s.id), "name": s.full_name, "roll_no": s.roll_number}
                     for s in StudentRecord.objects.filter(institution_id=ctx.inst_id)[:30]
                 ],
-                "policies": {"loan_days": 14, "max_books_student": 5},
-                "renewals": list(ext.get("library_renewals") or []),
-                "reservations": list(ext.get("library_reservations") or []),
-                "fines": list(ext.get("library_fines") or []),
-                "digital_resources": [],
+                "policies": {
+                    "loan_days": policy.loan_days,
+                    "max_books_student": policy.max_books_student,
+                    "max_books_faculty": policy.max_books_faculty,
+                    "max_renewals": policy.max_renewals,
+                    "fine_per_day": float(policy.fine_per_day),
+                    "grace_days": policy.grace_days,
+                },
+                "renewals": [
+                    {
+                        "id": str(r.id),
+                        "loan_id": str(r.loan_id),
+                        "book_title": r.loan.book.title,
+                        "member_id": str(r.requested_by_user_id),
+                        "status": r.status,
+                        "new_due_date": str(r.new_due_date) if r.new_due_date else "",
+                    }
+                    for r in renewals
+                ],
+                "reservations": [
+                    {
+                        "id": str(r.id),
+                        "book_id": str(r.book_id),
+                        "book_title": r.book.title,
+                        "member_id": str(r.member_user_id),
+                        "queue_position": r.queue_position,
+                        "status": r.status,
+                    }
+                    for r in reservations
+                ],
+                "fines": [
+                    {
+                        "id": str(f.id),
+                        "member_id": str(f.member_user_id),
+                        "fine_type": f.fine_type,
+                        "assessed_amount": float(f.assessed_amount),
+                        "paid_amount": float(f.paid_amount),
+                        "waived_amount": float(f.waived_amount),
+                        "outstanding_amount": float(f.outstanding_amount),
+                        "status": f.status,
+                        "reason": f.reason,
+                    }
+                    for f in fines
+                ],
+                "digital_resources": [
+                    {
+                        "id": str(d.id),
+                        "title": d.title,
+                        "author": d.author,
+                        "publisher": d.publisher,
+                        "category": d.category,
+                        "resource_url": d.resource_url,
+                        "is_active": d.is_active,
+                    }
+                    for d in digital
+                ],
                 "announcements": [],
-                "no_dues_requests": [],
-                "history": [],
+                "no_dues_requests": [
+                    {
+                        "id": str(n.id),
+                        "student_user_id": str(n.student_user_id),
+                        "active_loans_count": n.active_loans_count,
+                        "overdue_loans_count": n.overdue_loans_count,
+                        "unpaid_fines_amount": float(n.unpaid_fines_amount),
+                        "status": n.status,
+                        "reason": n.reason,
+                    }
+                    for n in no_dues
+                ],
+                "history": [
+                    {
+                        "id": str(ln.id),
+                        "book_title": ln.book.title,
+                        "member_id": str(ln.borrower_user_id),
+                        "returned_at": ln.returned_at.isoformat() if ln.returned_at else "",
+                        "fine": float(ln.fine_amount),
+                    }
+                    for ln in loans
+                    if ln.status == LibraryLoan.Status.RETURNED
+                ][:30],
             }
 
     return await sync_to_async(_run)()
@@ -830,19 +952,25 @@ async def library_add_book(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "library")
-        copies = int(payload.get("total_copies") or 1)
-        with tenant_atomic(ctx.inst_id):
-            b = LibraryBook.objects.create(
-                institution_id=ctx.inst_id,
-                isbn=str(payload.get("isbn") or uuid.uuid4().hex[:13]),
-                title=str(payload.get("title") or "Book"),
-                author=str(payload.get("author") or "Author"),
-                total_copies=copies,
-                available_copies=copies,
-            )
-            return {"ok": True, "id": str(b.id)}
+        pub_year = payload.get("publication_year")
+        b = library_services.create_book(
+            ctx.inst_id,
+            isbn=str(payload.get("isbn") or ""),
+            title=str(payload.get("title") or "Book"),
+            author=str(payload.get("author") or "Author"),
+            publisher=str(payload.get("publisher") or ""),
+            edition=str(payload.get("edition") or ""),
+            publication_year=int(pub_year) if pub_year else None,
+            category=str(payload.get("category") or "General"),
+            shelf_location=str(payload.get("shelf_location") or ""),
+            description=str(payload.get("description") or ""),
+            total_copies=int(payload.get("total_copies") or 1),
+        )
+        return {"ok": True, "id": str(b.id)}
 
     return await sync_to_async(_run)()
 
@@ -853,30 +981,22 @@ async def library_issue_book(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "library")
         book_ref = str(payload.get("book_id") or "")
         member_ref = str(payload.get("member_id") or "")
         due_str = str(payload.get("due_date") or "")
-        due = (
-            timezone.datetime.fromisoformat(due_str).date()
-            if due_str
-            else (timezone.now().date() + timedelta(days=14))
-        )
+        due = timezone.datetime.fromisoformat(due_str).date() if due_str else None
         with tenant_atomic(ctx.inst_id):
-            book = (
-                LibraryBook.objects.select_for_update()
-                .filter(institution_id=ctx.inst_id, id=book_ref)
-                .first()
-            )
+            book = LibraryBook.objects.filter(institution_id=ctx.inst_id, id=book_ref).first()
             if book is None:
-                book = (
-                    LibraryBook.objects.select_for_update()
-                    .filter(institution_id=ctx.inst_id, title__icontains=book_ref)
-                    .first()
-                )
-            if book is None or book.available_copies < 1:
-                raise ConflictError("Book not available for issue")
+                book = LibraryBook.objects.filter(
+                    institution_id=ctx.inst_id, title__icontains=book_ref
+                ).first()
+            if book is None:
+                raise NotFoundError("Book not found")
             member_uid = ctx.user.id
             try:
                 member_uid = UUID(member_ref)
@@ -886,15 +1006,15 @@ async def library_issue_book(
                 ).first()
                 if st and st.user_id:
                     member_uid = st.user_id
-            ln = LibraryLoan.objects.create(
-                institution_id=ctx.inst_id,
-                book=book,
-                borrower_user_id=member_uid,
-                due_date=due,
-            )
-            book.available_copies -= 1
-            book.save(update_fields=["available_copies", "updated_at"])
-            return {"ok": True, "id": str(ln.id)}
+        ln = library_services.issue_book_loan(
+            ctx.inst_id,
+            book_id=book.id,
+            borrower_user_id=member_uid,
+            due_date=due,
+            accession_number=str(payload.get("accession_number") or ""),
+            remarks=str(payload.get("remarks") or ""),
+        )
+        return {"ok": True, "id": str(ln.id)}
 
     return await sync_to_async(_run)()
 
@@ -906,27 +1026,32 @@ async def library_return_book(
     issue_id: UUID,
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "library")
-        with tenant_atomic(ctx.inst_id):
-            ln = (
-                LibraryLoan.objects.select_for_update()
-                .select_related("book")
-                .filter(institution_id=ctx.inst_id, id=issue_id, status=LibraryLoan.Status.ISSUED)
-                .first()
-            )
-            if ln is None:
-                raise NotFoundError("Active loan not found")
-            today = timezone.now().date()
-            overdue = max(0, (today - ln.due_date).days)
-            ln.returned_at = timezone.now()
-            ln.fine_amount = Decimal(overdue * 5)
-            ln.status = LibraryLoan.Status.RETURNED
-            ln.save(update_fields=["returned_at", "fine_amount", "status", "updated_at"])
-            LibraryBook.objects.filter(id=ln.book_id).update(
-                available_copies=F("available_copies") + 1
-            )
-        return {"ok": True}
+        expected_uid: UUID | None = None
+        try:
+            expected_uid = UUID(member_id)
+        except ValueError:
+            with tenant_atomic(ctx.inst_id):
+                st = StudentRecord.objects.filter(
+                    institution_id=ctx.inst_id, roll_number__iexact=member_id
+                ).first()
+                if st and st.user_id:
+                    expected_uid = st.user_id
+        loan, fine = library_services.return_book_loan(
+            ctx.inst_id,
+            issue_id,
+            expected_member_id=expected_uid,
+            assessed_by_user_id=ctx.user.id,
+        )
+        return {
+            "ok": True,
+            "loan_id": str(loan.id),
+            "fine_id": str(fine.id) if fine else None,
+            "fine_amount": float(loan.fine_amount),
+        }
 
     return await sync_to_async(_run)()
 
@@ -937,16 +1062,183 @@ async def library_assess_fine(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
         ctx = resolve_portal_ctx(actor)
         require_portal_roles(ctx, "library")
+        member_ref = str(payload.get("member_id") or payload.get("student_id") or "")
+        member_uid = ctx.user.id
+        try:
+            member_uid = UUID(member_ref)
+        except ValueError:
+            with tenant_atomic(ctx.inst_id):
+                st = StudentRecord.objects.filter(
+                    institution_id=ctx.inst_id, roll_number__iexact=member_ref
+                ).first()
+                if st and st.user_id:
+                    member_uid = st.user_id
+        fine = library_services.assess_fine(
+            ctx.inst_id,
+            member_user_id=member_uid,
+            amount=Decimal(str(payload.get("amount") or "0")),
+            fine_type=str(payload.get("fine_type") or "OTHER"),
+            reason=str(payload.get("reason") or payload.get("book_title") or ""),
+            remarks=str(payload.get("remarks") or ""),
+            assessed_by_user_id=ctx.user.id,
+        )
+        return {"ok": True, "id": str(fine.id), "status": fine.status}
 
-        def _mut(ext: dict[str, Any]) -> None:
-            fines = list(ext.get("library_fines") or [])
-            fines.insert(0, {"id": f"FIN-{len(fines) + 1}", "status": "Pending", **payload})
-            ext["library_fines"] = fines
+    return await sync_to_async(_run)()
 
-        update_portal_ext(ctx.inst_id, _mut)
-        return {"ok": True}
+
+@admin_ops_router.post("/library/fines/{fine_id}/waive", guards=[AllowAny()])
+async def library_waive_fine(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    fine_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library", "principal", "accountant")
+        fine = library_services.waive_fine(
+            ctx.inst_id,
+            fine_id,
+            waive_amount=Decimal(str(payload.get("amount") or "0")),
+            waived_by_user_id=ctx.user.id,
+            reason=str(payload.get("reason") or ""),
+        )
+        return {"ok": True, "id": str(fine.id), "status": fine.status}
+
+    return await sync_to_async(_run)()
+
+
+@admin_ops_router.post("/library/renewals/{renewal_id}/decide", guards=[AllowAny()])
+async def library_decide_renewal(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    renewal_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library")
+        req = library_services.decide_renewal(
+            ctx.inst_id,
+            renewal_id,
+            decision=str(payload.get("decision") or ""),
+            decided_by_user_id=ctx.user.id,
+            remarks=str(payload.get("remarks") or ""),
+        )
+        return {"ok": True, "id": str(req.id), "status": req.status}
+
+    return await sync_to_async(_run)()
+
+
+@admin_ops_router.post("/library/reservations/{res_id}/decide", guards=[AllowAny()])
+async def library_decide_reservation(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    res_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library")
+        res = library_services.update_reservation(
+            ctx.inst_id, res_id, action=str(payload.get("action") or "")
+        )
+        return {"ok": True, "id": str(res.id), "status": res.status}
+
+    return await sync_to_async(_run)()
+
+
+@admin_ops_router.get("/library/no-dues", guards=[AllowAny()])
+async def library_list_no_dues(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops.models import LibraryNoDues
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library", "principal")
+        with tenant_atomic(ctx.inst_id):
+            rows = list(
+                LibraryNoDues.objects.filter(institution_id=ctx.inst_id).order_by("-created_at")[
+                    :100
+                ]
+            )
+            return {
+                "ok": True,
+                "items": [
+                    {
+                        "id": str(n.id),
+                        "student_user_id": str(n.student_user_id),
+                        "active_loans_count": n.active_loans_count,
+                        "overdue_loans_count": n.overdue_loans_count,
+                        "unpaid_fines_amount": float(n.unpaid_fines_amount),
+                        "status": n.status,
+                        "decision_remarks": n.decision_remarks,
+                    }
+                    for n in rows
+                ],
+            }
+
+    return await sync_to_async(_run)()
+
+
+@admin_ops_router.post("/library/no-dues/{nd_id}/decide", guards=[AllowAny()])
+async def library_decide_no_dues(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    nd_id: UUID,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+        from apps.campus_ops.models import LibraryNoDues
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library")
+        with tenant_atomic(ctx.inst_id):
+            nd_obj = LibraryNoDues.objects.filter(institution_id=ctx.inst_id, id=nd_id).first()
+            if nd_obj is None:
+                raise NotFoundError("No-dues request not found")
+        nd = library_services.decide_no_dues(
+            ctx.inst_id,
+            student_user_id=nd_obj.student_user_id,
+            decision=str(payload.get("decision") or ""),
+            decided_by_user_id=ctx.user.id,
+            remarks=str(payload.get("remarks") or ""),
+            no_dues_id=nd_id,
+        )
+        return {"ok": True, "id": str(nd.id), "status": nd.status}
+
+    return await sync_to_async(_run)()
+
+
+@admin_ops_router.post("/library/digital-resources", status_code=201, guards=[AllowAny()])
+async def library_add_digital_resource(
+    actor: Annotated[AuthActor, Depends(resolve_actor)],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        from apps.campus_ops import library_services
+
+        ctx = resolve_portal_ctx(actor)
+        require_portal_roles(ctx, "library")
+        res = library_services.add_digital_resource(
+            ctx.inst_id,
+            title=str(payload.get("title") or ""),
+            resource_url=str(payload.get("resource_url") or ""),
+            author=str(payload.get("author") or ""),
+            publisher=str(payload.get("publisher") or ""),
+            category=str(payload.get("category") or "E-Book"),
+            access_scope=str(payload.get("access_scope") or "All Members"),
+        )
+        return {"ok": True, "id": str(res.id)}
 
     return await sync_to_async(_run)()
 

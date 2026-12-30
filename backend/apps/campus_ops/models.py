@@ -80,16 +80,74 @@ class VisitorLog(TenantScopedModel):
 class LibraryBook(TenantScopedModel):
     """Library catalog book stock."""
 
+    class BookType(models.TextChoices):
+        TEXTBOOK = "TEXTBOOK", "Textbook"
+        REFERENCE = "REFERENCE", "Reference"
+        JOURNAL = "JOURNAL", "Journal"
+        PERIODICAL = "PERIODICAL", "Periodical"
+        FICTION = "FICTION", "Fiction"
+
     isbn = models.CharField(max_length=32)
     title = models.CharField(max_length=255)
     author = models.CharField(max_length=255, blank=True, default="")
+    publisher = models.CharField(max_length=255, blank=True, default="")
+    edition = models.CharField(max_length=64, blank=True, default="")
+    publication_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    category = models.CharField(max_length=64, default="General")
+    department_id = models.UUIDField(null=True, blank=True, db_index=True)
+    book_type = models.CharField(max_length=24, choices=BookType.choices, default=BookType.TEXTBOOK)
+    shelf_location = models.CharField(max_length=64, blank=True, default="")
+    description = models.TextField(blank=True, default="")
     total_copies = models.PositiveIntegerField(default=1)
     available_copies = models.PositiveIntegerField(default=1)
+    is_archived = models.BooleanField(default=False)
 
     class Meta:
         db_table = "ops_library_book"
         constraints = [
             models.UniqueConstraint(fields=["institution", "isbn"], name="uq_ops_book_inst_isbn")
+        ]
+
+
+class LibraryPolicy(TenantScopedModel):
+    """Institution-level configurable library circulation and fine policy."""
+
+    loan_days = models.PositiveSmallIntegerField(default=14)
+    max_books_student = models.PositiveSmallIntegerField(default=5)
+    max_books_faculty = models.PositiveSmallIntegerField(default=10)
+    max_renewals = models.PositiveSmallIntegerField(default=2)
+    fine_per_day = models.DecimalField(max_digits=8, decimal_places=2, default=5)
+    grace_days = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        db_table = "ops_library_policy"
+        constraints = [
+            models.UniqueConstraint(fields=["institution"], name="uq_ops_lib_policy_inst")
+        ]
+
+
+class LibraryBookCopy(TenantScopedModel):
+    """Individual physical copy of a library title identified by accession number."""
+
+    class Status(models.TextChoices):
+        AVAILABLE = "AVAILABLE", "Available"
+        ISSUED = "ISSUED", "Issued"
+        DAMAGED = "DAMAGED", "Damaged"
+        LOST = "LOST", "Lost"
+        WITHDRAWN = "WITHDRAWN", "Withdrawn"
+
+    book = models.ForeignKey(LibraryBook, on_delete=models.PROTECT, related_name="copies")
+    accession_number = models.CharField(max_length=64)
+    shelf_location = models.CharField(max_length=64, blank=True, default="")
+    condition = models.CharField(max_length=32, default="Good")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AVAILABLE)
+
+    class Meta:
+        db_table = "ops_library_book_copy"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["institution", "accession_number"], name="uq_ops_book_copy_inst_acc"
+            )
         ]
 
 
@@ -101,15 +159,142 @@ class LibraryLoan(TenantScopedModel):
         RETURNED = "RETURNED", "Returned"
 
     book = models.ForeignKey(LibraryBook, on_delete=models.PROTECT, related_name="loans")
+    copy = models.ForeignKey(
+        LibraryBookCopy, on_delete=models.SET_NULL, null=True, blank=True, related_name="loans"
+    )
     borrower_user_id = models.UUIDField(db_index=True)
     issued_at = models.DateTimeField(auto_now_add=True)
     due_date = models.DateField()
     returned_at = models.DateTimeField(null=True, blank=True)
+    return_condition = models.CharField(max_length=32, blank=True, default="")
+    renewal_count = models.PositiveSmallIntegerField(default=0)
     fine_amount = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    remarks = models.CharField(max_length=255, blank=True, default="")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ISSUED)
 
     class Meta:
         db_table = "ops_library_loan"
+
+
+class LibraryRenewal(TenantScopedModel):
+    """Loan renewal request and librarian decision history."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    loan = models.ForeignKey(LibraryLoan, on_delete=models.PROTECT, related_name="renewals")
+    requested_by_user_id = models.UUIDField(db_index=True)
+    requested_due_date = models.DateField(null=True, blank=True)
+    new_due_date = models.DateField(null=True, blank=True)
+    reason = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    decided_by_user_id = models.UUIDField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_remarks = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "ops_library_renewal"
+
+
+class LibraryReservation(TenantScopedModel):
+    """Book reservation queue for unavailable titles."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        READY = "READY", "Ready for Collection"
+        FULFILLED = "FULFILLED", "Fulfilled"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    book = models.ForeignKey(LibraryBook, on_delete=models.PROTECT, related_name="reservations")
+    member_user_id = models.UUIDField(db_index=True)
+    queue_position = models.PositiveIntegerField(default=1)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    fulfilled_at = models.DateTimeField(null=True, blank=True)
+    remarks = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "ops_library_reservation"
+
+
+class LibraryFine(TenantScopedModel):
+    """Relational library fine record linked to loan and optional Finance invoice."""
+
+    class FineType(models.TextChoices):
+        LATE_RETURN = "LATE_RETURN", "Late Return"
+        DAMAGED = "DAMAGED", "Damaged Book"
+        LOST = "LOST", "Lost Book"
+        OTHER = "OTHER", "Other"
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        PARTIAL = "PARTIAL", "Partially Paid"
+        PAID = "PAID", "Paid"
+        WAIVED = "WAIVED", "Waived"
+
+    loan = models.ForeignKey(
+        LibraryLoan, on_delete=models.SET_NULL, null=True, blank=True, related_name="fines"
+    )
+    member_user_id = models.UUIDField(db_index=True)
+    fine_type = models.CharField(
+        max_length=20, choices=FineType.choices, default=FineType.LATE_RETURN
+    )
+    assessed_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    paid_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    waived_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    outstanding_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    reason = models.CharField(max_length=255, blank=True, default="")
+    remarks = models.TextField(blank=True, default="")
+    finance_invoice_id = models.UUIDField(null=True, blank=True, db_index=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    assessed_by_user_id = models.UUIDField(null=True, blank=True)
+    assessed_at = models.DateTimeField(auto_now_add=True)
+    waived_by_user_id = models.UUIDField(null=True, blank=True)
+    waived_reason = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "ops_library_fine"
+
+
+class LibraryNoDues(TenantScopedModel):
+    """Library no-dues clearance request synced with GraduationClearance."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        CLEARED = "CLEARED", "Cleared"
+        REJECTED = "REJECTED", "Rejected"
+        CORRECTION_REQUIRED = "CORRECTION_REQUIRED", "Correction Required"
+
+    student_user_id = models.UUIDField(db_index=True)
+    reason = models.CharField(max_length=128, default="Graduation Clearance")
+    remarks = models.TextField(blank=True, default="")
+    active_loans_count = models.PositiveIntegerField(default=0)
+    overdue_loans_count = models.PositiveIntegerField(default=0)
+    unpaid_fines_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.PENDING)
+    decided_by_user_id = models.UUIDField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_remarks = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "ops_library_no_dues"
+
+
+class LibraryDigitalResource(TenantScopedModel):
+    """Digital library resource (e-book, journal link, repository item)."""
+
+    title = models.CharField(max_length=255)
+    author = models.CharField(max_length=255, blank=True, default="")
+    publisher = models.CharField(max_length=255, blank=True, default="")
+    category = models.CharField(max_length=64, default="E-Book")
+    resource_url = models.URLField(max_length=500)
+    access_scope = models.CharField(max_length=64, default="All Members")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "ops_library_digital_resource"
 
 
 class HostelRoom(TenantScopedModel):
