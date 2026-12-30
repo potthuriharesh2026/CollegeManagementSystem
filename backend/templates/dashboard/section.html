@@ -2,24 +2,53 @@
 
 {% block content %}
 {% if role == 'super_admin' %}
-<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding:12px 16px;">
-  <div>
-    <strong>Read-Only Monitoring Mode</strong>
-    <span class="text-muted" style="margin-left:8px;">
-      Super Admin has institution-wide visibility only. Editing, account creation, and approvals are disabled.
+<div class="cms-readonly-banner">
+  <div class="cms-readonly-left">
+    <span class="cms-readonly-icon" aria-hidden="true">
+      {% include "components/_nav_icon.html" with icon="shield" %}
     </span>
+    <div>
+      <strong>Read-Only Monitoring Mode</strong>
+      <span class="text-muted" style="margin-left:8px;">
+        Institution-wide audit visibility. Configuration edits and approvals remain scoped to functional roles.
+      </span>
+    </div>
   </div>
   <span class="cms-pill cms-pill-info">Monitoring Only</span>
 </div>
 {% endif %}
-<div class="{% if active_section == 'overview' %}cms-welcome-card{% else %}cms-page-head{% endif %}">
+
+{% if active_section == 'overview' %}
+<section class="cms-hero-banner">
+  <div class="cms-hero-copy">
+    <div class="cms-hero-eyebrow">{{ role_label }} Workspace</div>
+    <h1 class="cms-hero-title">{{ page_title }}</h1>
+    {% if subtitle %}
+    <p class="cms-hero-sub">{{ subtitle }}</p>
+    {% endif %}
+  </div>
+  <div class="cms-hero-stats">
+    <div class="cms-hero-stat">
+      <span class="cms-hero-stat-lbl">Signed in as</span>
+      <span class="cms-hero-stat-val">{{ user.name }}</span>
+    </div>
+    <div class="cms-hero-stat">
+      <span class="cms-hero-stat-lbl">Available Modules</span>
+      <span class="cms-hero-stat-val">{{ nav_items|length }} Modules</span>
+    </div>
+  </div>
+</section>
+{% else %}
+<div class="cms-page-head">
   <div>
     <h1 class="page-title">{{ page_title }}</h1>
     {% if subtitle %}
     <p class="text-muted" style="margin:4px 0 0;">{{ subtitle }}</p>
     {% endif %}
   </div>
+  <a href="{{ base_url }}?section=overview" class="cms-btn-ghost">Back to Overview</a>
 </div>
+{% endif %}
 
 {% if subtabs %}
 <nav class="subtab-bar" aria-label="Section tabs">
@@ -112,7 +141,36 @@
   {% include "components/_table.html" with section=section %}
 {% endfor %}
 
-{% for form in forms %}
-  {% include "components/_action_form.html" with form=form %}
-{% endfor %}
+{% if forms %}
+<div class="{% if forms|length > 1 %}cms-forms-layout{% endif %}">
+  {% for form in forms %}
+    {% include "components/_action_form.html" with form=form %}
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if active_section == 'overview' %}
+<section class="card">
+  <div class="row" style="margin-bottom:14px;">
+    <div>
+      <h2 class="card-title">Quick Module Launcher</h2>
+      <p class="text-muted" style="margin:2px 0 0;">Jump directly into any {{ role_label }} workspace module.</p>
+    </div>
+    <span class="cms-pill cms-pill-info">{{ nav_items|length }} Modules</span>
+  </div>
+  <div class="cms-module-grid">
+    {% for item in nav_items %}
+      {% if item.slug != 'overview' %}
+      <a href="{{ base_url }}?section={{ item.slug }}" class="cms-module-card">
+        <span class="cms-module-icon" aria-hidden="true">
+          {% include "components/_nav_icon.html" with icon=item.icon %}
+        </span>
+        <span class="cms-module-name">{{ item.label }}</span>
+        <span class="cms-module-arrow" aria-hidden="true">→</span>
+      </a>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

@@ -1,11 +1,20 @@
-<section class="card">
-  <div style="margin-bottom:14px;">
-    <h2 class="card-title">{{ form.title }}</h2>
-    {% if form.description %}
-    <p class="text-muted" style="margin:3px 0 0;">{{ form.description }}</p>
-    {% endif %}
+<section class="card cms-action-card" x-data="{ submitting: false }">
+  <div class="cms-action-head">
+    <div>
+      <h2 class="card-title">{{ form.title }}</h2>
+      {% if form.description %}
+      <p class="text-muted" style="margin:3px 0 0;">{{ form.description }}</p>
+      {% endif %}
+    </div>
+    <span class="cms-pill cms-pill-info">Action</span>
   </div>
-  <form method="post" action="{{ form.action_url }}" class="stack" style="gap:14px;">
+  <form
+    method="post"
+    action="{{ form.action_url }}"
+    class="stack"
+    style="gap:14px;"
+    @submit="submitting = true"
+  >
     {% csrf_token %}
     <input type="hidden" name="action" value="{{ form.action }}">
     <div class="cms-form-grid">
@@ -39,8 +48,8 @@
       </label>
       {% endfor %}
     </div>
-    <div>
-      <button type="submit" class="btn btn-primary">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button type="submit" class="btn btn-primary" :disabled="submitting">
         {{ form.submit_label|default:"Submit" }}
       </button>
     </div>

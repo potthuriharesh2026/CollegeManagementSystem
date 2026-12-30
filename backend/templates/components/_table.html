@@ -1,15 +1,37 @@
-<section class="card cms-table-card">
-  {% if section.title %}
-  <div class="row" style="margin-bottom:14px;">
+<section class="card cms-table-card" x-data="{ q: '' }">
+  {% if section.title or section.rows %}
+  <div class="cms-table-head">
     <div>
+      {% if section.title %}
       <h2 class="card-title">{{ section.title }}</h2>
+      {% endif %}
       {% if section.subtitle %}
       <p class="text-muted" style="margin:2px 0 0;">{{ section.subtitle }}</p>
       {% endif %}
     </div>
-    {% if section.badge %}
-    <span class="cms-pill cms-pill-info">{{ section.badge }}</span>
-    {% endif %}
+    <div class="cms-table-actions">
+      {% if section.badge %}
+      <span class="cms-pill cms-pill-info">{{ section.badge }}</span>
+      {% endif %}
+      {% if section.rows %}
+      <span class="cms-count-pill">{{ section.rows|length }} record{{ section.rows|length|pluralize }}</span>
+      <div class="cms-table-search-wrap">
+        <input
+          type="search"
+          x-model="q"
+          placeholder="Filter table..."
+          aria-label="Filter {{ section.title|default:'table' }}"
+          class="cms-table-search"
+        >
+      </div>
+      <button
+        type="button"
+        class="cms-btn-ghost cms-btn-xs"
+        onclick="window.cmsExportCsv(this)"
+        data-title="{{ section.title|default:'export' }}"
+      >Export CSV</button>
+      {% endif %}
+    </div>
   </div>
   {% endif %}
 
@@ -25,17 +47,23 @@
       </thead>
       <tbody>
         {% for row in section.rows %}
-        <tr>
+        <tr x-show="!q || $el.textContent.toLowerCase().includes(q.trim().toLowerCase())">
           {% for cell in row %}
           <td>
-            {% if forloop.last and cell == "Active" or forloop.last and cell == "Verified" or forloop.last and cell == "Approved" or forloop.last and cell == "Paid" or forloop.last and cell == "Safe" or forloop.last and cell == "Eligible" or forloop.last and cell == "PASS" or forloop.last and cell == "Published" or forloop.last and cell == "Released" or forloop.last and cell == "Cleared" or forloop.last and cell == "Good" or forloop.last and cell == "Available" or forloop.last and cell == "Completed" or forloop.last and cell == "HOD Verified" or forloop.last and cell == "Operational" or forloop.last and cell == "On Route" %}
-              <span class="cms-pill cms-pill-success">{{ cell }}</span>
-            {% elif forloop.last and cell == "Pending" or forloop.last and cell == "In Review" or forloop.last and cell == "Scheduled" or forloop.last and cell == "Waiting" or forloop.last and cell == "Draft" or forloop.last and cell == "Unread" or forloop.last and cell == "On Track" or forloop.last and cell == "Requested" or forloop.last and cell == "Pending Return" or forloop.last and cell == "Pending Book Return" or forloop.last and cell == "Pending Signature" or forloop.last and cell == "In Progress" or forloop.last and cell == "Pending Marking" or forloop.last and cell == "On Leave" %}
-              <span class="cms-pill cms-pill-warning">{{ cell }}</span>
-            {% elif forloop.last and cell == "Rejected" or forloop.last and cell == "Failed" or forloop.last and cell == "Overdue" or forloop.last and cell == "At-Risk" or forloop.last and cell == "High" or forloop.last and cell == "Returned for Revision" %}
-              <span class="cms-pill cms-pill-danger">{{ cell }}</span>
-            {% elif forloop.last and cell == "Submitted" or forloop.last and cell == "Issued" or forloop.last and cell == "Read" or forloop.last and cell == "Lab" or forloop.last and cell == "Allocated" or forloop.last and cell == "Saved" or forloop.last and cell == "Sent" or forloop.last and cell == "Evaluated" or forloop.last and cell == "Attendance Marked" or forloop.last and cell == "Applied" or forloop.last and cell == "Returned" %}
-              <span class="cms-pill cms-pill-info">{{ cell }}</span>
+            {% if forloop.last %}
+              {% with st=cell|stringformat:"s"|upper %}
+                {% if st == "ACTIVE" or st == "VERIFIED" or st == "APPROVED" or st == "PAID" or st == "SAFE" or st == "ELIGIBLE" or st == "PASS" or st == "PROMOTED" or st == "PUBLISHED" or st == "RELEASED" or st == "CLEARED" or st == "GOOD" or st == "AVAILABLE" or st == "COMPLETED" or st == "HOD VERIFIED" or st == "OPERATIONAL" or st == "ON ROUTE" or st == "PRESENT" or st == "RESOLVED" or st == "RECONCILED" or st == "CONFIRMED" or st == "PROCESSED" or st == "YES" or st == "GRANTED" or st == "ENROLLED" or st == "ACCEPTED" or st == "CURRENT" %}
+                  <span class="cms-pill cms-pill-success">{{ cell }}</span>
+                {% elif st == "PENDING" or st == "IN REVIEW" or st == "SCHEDULED" or st == "WAITING" or st == "DRAFT" or st == "UNREAD" or st == "ON TRACK" or st == "REQUESTED" or st == "PENDING RETURN" or st == "PENDING BOOK RETURN" or st == "PENDING SIGNATURE" or st == "IN PROGRESS" or st == "IN_PROGRESS" or st == "PENDING MARKING" or st == "ON LEAVE" or st == "OPEN" or st == "SHORTLISTED" or st == "OFFERED" or st == "PARTIAL" or st == "HOLD" or st == "RESERVED" or st == "PROBATION" or st == "MEDIUM" or st == "SUBMITTED" %}
+                  <span class="cms-pill cms-pill-warning">{{ cell }}</span>
+                {% elif st == "REJECTED" or st == "FAILED" or st == "FAIL" or st == "OVERDUE" or st == "AT-RISK" or st == "HIGH" or st == "URGENT" or st == "RETURNED FOR REVISION" or st == "DETAINED" or st == "ABSENT" or st == "REVOKED" or st == "DUE" or st == "WITHDRAWN" %}
+                  <span class="cms-pill cms-pill-danger">{{ cell }}</span>
+                {% elif st == "ISSUED" or st == "READ" or st == "LAB" or st == "ALLOCATED" or st == "SAVED" or st == "SENT" or st == "EVALUATED" or st == "ATTENDANCE MARKED" or st == "APPLIED" or st == "RETURNED" or st == "REGISTERED" or st == "REPORTED" %}
+                  <span class="cms-pill cms-pill-info">{{ cell }}</span>
+                {% else %}
+                  {{ cell }}
+                {% endif %}
+              {% endwith %}
             {% else %}
               {{ cell }}
             {% endif %}

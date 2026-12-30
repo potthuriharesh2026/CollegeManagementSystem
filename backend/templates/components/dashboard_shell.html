@@ -3,7 +3,7 @@
 {% block title %}{{ page_title|default:"Dashboard" }} — {% if role_label %}{{ role_label }} Portal{% else %}College Management System{% endif %}{% endblock %}
 
 {% block body %}
-<div class="cms-layout" x-data="{ sidebarOpen: false, profileOpen: false }">
+<div class="cms-layout" x-data="{ sidebarOpen: false, profileOpen: false, navFilter: '' }">
   <div
     class="sidebar-backdrop"
     :class="{ open: sidebarOpen }"
@@ -20,10 +20,23 @@
       <div class="cms-brand-icon">
         <img src="/static/web/img/icon.svg" alt="" width="20" height="20">
       </div>
-      <div style="min-width:0;">
+      <div style="min-width:0;flex:1;">
         <div class="cms-brand-title">CollegeMS</div>
-        <div class="cms-brand-role">{{ role_label }}</div>
+        <div class="cms-brand-role">{{ role_label }} Portal</div>
       </div>
+      <span class="cms-sidebar-count">{{ nav_items|length }}</span>
+    </div>
+
+    <div class="cms-sidebar-search-wrap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      <input
+        id="cms-nav-search"
+        type="search"
+        x-model="navFilter"
+        placeholder="Find module... (Press /)"
+        aria-label="Filter portal modules"
+        class="cms-sidebar-search"
+      >
     </div>
 
     <nav class="cms-sidebar-nav">
@@ -36,9 +49,12 @@
           <a
             href="{{ base_url }}?section={{ item.slug }}"
             class="cms-nav-item {% if active_section == item.slug %}active{% endif %}"
+            x-show="!navFilter || '{{ item.label|lower|escapejs }}'.includes(navFilter.trim().toLowerCase())"
             {% if active_section == item.slug %}aria-current="page"{% endif %}
           >
-            <span class="cms-nav-dot" aria-hidden="true"></span>
+            <span class="cms-nav-ico" aria-hidden="true">
+              {% include "components/_nav_icon.html" with icon=item.icon %}
+            </span>
             <span class="cms-nav-label">{{ item.label }}</span>
             {% if item.badge %}
             <span class="cms-nav-badge">{{ item.badge }}</span>
@@ -82,13 +98,14 @@
           </svg>
         </button>
         <div class="cms-breadcrumbs">
-          <span>{{ role_label }}</span>
+          <a href="{{ base_url }}?section=overview" style="font-weight:500;">{{ role_label }}</a>
           <span aria-hidden="true">/</span>
           <strong>{{ page_title }}</strong>
         </div>
       </div>
 
       <div class="cms-topbar-right">
+        <span class="cms-session-pill">AY 2026–27</span>
         {% if demo_mode %}
         <span class="cms-demo-pill">Demo Mode</span>
         {% endif %}

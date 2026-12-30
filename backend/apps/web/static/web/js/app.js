@@ -43,4 +43,50 @@
       div.remove();
     }, 6000);
   });
+
+  // Press '/' outside inputs to jump straight to the sidebar module finder.
+  document.addEventListener("keydown", function (evt) {
+    if (evt.key !== "/") return;
+    var tag = (evt.target && evt.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    var navSearch = document.getElementById("cms-nav-search");
+    if (navSearch) {
+      evt.preventDefault();
+      navSearch.focus();
+    }
+  });
+
+  // Client-side CSV export for any visible table card.
+  window.cmsExportCsv = function (btn) {
+    var card = btn.closest(".cms-table-card");
+    if (!card) return;
+    var table = card.querySelector("table.cms-table");
+    if (!table) return;
+    var rows = Array.from(table.querySelectorAll("tr")).filter(function (tr) {
+      return tr.style.display !== "none";
+    });
+    var csv = rows
+      .map(function (tr) {
+        return Array.from(tr.querySelectorAll("th, td"))
+          .map(function (cell) {
+            var txt = (cell.textContent || "").replace(/\s+/g, " ").trim();
+            return '"' + txt.replace(/"/g, '""') + '"';
+          })
+          .join(",");
+      })
+      .join("\n");
+    var blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    var slug = (btn.getAttribute("data-title") || "export")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    a.href = url;
+    a.download = (slug || "export") + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 })();
